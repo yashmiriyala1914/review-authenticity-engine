@@ -56,6 +56,14 @@ def passes(text: str, seed: str, min_words: int, max_words: int) -> bool:
     return SequenceMatcher(None, text.lower(), seed.lower()).ratio() < 0.6
 
 
+def configure_tokenizer(tok):
+    """Ensure left-padding and a valid pad_token for batched causal-LM generation."""
+    tok.padding_side = "left"
+    if getattr(tok, "pad_token", None) is None:
+        tok.pad_token = tok.eos_token
+    return tok
+
+
 def main() -> None:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -75,8 +83,7 @@ def main() -> None:
     min_words, max_words = int(lengths.quantile(0.05)), int(lengths.quantile(0.95))
     seeds = real.sample(n=min(len(real), args.n * 2), random_state=args.seed)
 
-    tok = AutoTokenizer.from_pretrained(args.model)
-    tok.padding_side = "left"
+    tok = configure_tokenizer(AutoTokenizer.from_pretrained(args.model))
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=torch.float16, device_map="auto")
 
     kept, tried = [], 0

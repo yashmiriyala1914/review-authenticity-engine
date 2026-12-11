@@ -1,0 +1,92 @@
+{
+  "dataset": "salminen",
+  "path": "data\\salminen\\fake_reviews_dataset.csv",
+  "model": "Smitvkohale/review-authenticity-engine",
+  "n": 1600,
+  "seconds_per_review": 0.036181457340717316,
+  "overall": {
+    "n": 1600,
+    "positives": 800,
+    "accuracy": 0.5,
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "fpr": 0.0,
+    "roc_auc": 0.54935625,
+    "pr_auc": 0.5304935771645065,
+    "recall_at_0.01_fpr": 0.0125,
+    "threshold_at_fpr": 4.702085425378755e-05,
+    "ece": 0.49997618442653563,
+    "brier": 0.499975712389669
+  },
+  "reliability": [
+    {
+      "bin": 0,
+      "mean_score": 2.381557346438967e-05,
+      "fraction_fake": 0.5,
+      "n": 1600
+    }
+  ],
+  "by_category": {
+    "Books_5": {
+      "n": 196,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.5880668545141816e-05
+    },
+    "Clothing_Shoes_and_Jewelry_5": {
+      "n": 156,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.252513513667509e-05
+    },
+    "Electronics_5": {
+      "n": 136,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.18256263906369e-05
+    },
+    "Home_and_Kitchen_5": {
+      "n": 154,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.2585874830838293e-05
+    },
+    "Kindle_Store_5": {
+      "n": 192,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.473876520525664e-05
+    },
+    "Movies_and_TV_5": {
+      "n": 134,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.8418491638149135e-05
+    },
+    "Pet_Supplies_5": {
+      "n": 150,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.2650661776424386e-05
+    },
+    "Sports_and_Outdoors_5": {
+      "n": 148,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.3183529265224934e-05
+    },
+    "Tools_and_Home_Improvement_5": {
+      "n": 172,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.221644353994634e-05
+    },
+    "Toys_and_Games_5": {
+      "n": 162,
+      "label": null,
+      "share_flagged": 0.0,
+      "mean_p_fake": 2.3851633159210905e-05
+    }
+  }
+}

@@ -22,15 +22,33 @@ class Verdict:
 
 
 def load_model(model_id: str = MODEL_ID):
-    from transformers import DistilBertForSequenceClassification, DistilBertTokenizerFast
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    tokenizer = DistilBertTokenizerFast.from_pretrained(model_id)
-    model = DistilBertForSequenceClassification.from_pretrained(model_id)
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    model = AutoModelForSequenceClassification.from_pretrained(model_id)
     model.eval()
     return tokenizer, model
 
 
-def make_predict_fn(tokenizer, model, batch_size: int = 32) -> Callable[[Sequence[str]], np.ndarray]:
+def load_calibration(model_id: str) -> tuple[float, int]:
+    """Read optional temperature and max_length from a local model directory."""
+    import json
+    from pathlib import Path
+
+    cal_path = Path(model_id) / "calibration.json"
+    if cal_path.is_file():
+        data = json.loads(cal_path.read_text(encoding="utf-8"))
+        return float(data.get("temperature", 1.0)), int(data.get("max_length", MAX_LENGTH))
+    return 1.0, MAX_LENGTH
+
+
+def make_predict_fn(
+    tokenizer,
+    model,
+    batch_size: int = 32,
+    temperature: float = 1.0,
+    max_length: int = MAX_LENGTH,
+) -> Callable[[Sequence[str]], np.ndarray]:
     """Return f(texts) -> array of shape (n, 2) with [p_genuine, p_fake]."""
     import torch
 
@@ -42,11 +60,11 @@ def make_predict_fn(tokenizer, model, batch_size: int = 32) -> Callable[[Sequenc
                 texts[start : start + batch_size],
                 truncation=True,
                 padding=True,
-                max_length=MAX_LENGTH,
+                max_length=max_length,
                 return_tensors="pt",
             )
             with torch.no_grad():
-                logits = model(**enc).logits
+                logits = model(**enc).logits / temperature
             out.append(torch.softmax(logits, dim=-1).numpy())
         return np.concatenate(out) if out else np.zeros((0, 2))
 

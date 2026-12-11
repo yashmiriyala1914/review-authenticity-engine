@@ -1,3 +1,4 @@
+from fraudscope import datasets
 from fraudscope import rings as rg
 from fraudscope.config import RINGS_PATH
 
@@ -55,3 +56,12 @@ def test_shipped_ring_file_loads():
     data = rg.load_rings(RINGS_PATH)
     assert data, "detected_rings.json should ship with the app"
     assert {"cluster_id", "fake_ratio", "reviews"} <= set(data[0])
+
+
+def test_load_ring_reviews_empty_preserves_schema(tmp_path):
+    empty_json = tmp_path / "empty_rings.json"
+    empty_json.write_text("[]", encoding="utf-8")
+    for target in (empty_json, tmp_path / "missing.json"):
+        df = datasets.load_ring_reviews(target)
+        assert df.empty
+        assert list(df.columns) == ["text", "label", "tier", "user_id", "asin", "cluster_id", "source"]

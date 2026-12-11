@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from .. import audit, datasets
+from ..attacks import ATTACK_LABELS
 from ..config import RESULTS_DIR, TIER_NAMES
 from .html_parts import stat_tiles
 from .palette import ACCENT, GRID, NEUTRAL, TIER_COLORS, VERDICT_COLORS, tier_scale
@@ -370,11 +371,7 @@ def render() -> None:
             "on genuine reviews after the same edits. Most of these reviews were in the training data, so "
             "this measures sensitivity to surface changes, not generalisation."
         )
-        names = {
-            "none": "No edit", "typos": "Typos", "homoglyphs": "Look-alike characters",
-            "synonym_swap": "Synonym swap", "add_flaw_sentence": "Add a minor complaint",
-            "lowercase_no_punct": "Lowercase, no punctuation", "word_dropout": "Drop 15% of words",
-        }
+        names = {"none": "No edit", **ATTACK_LABELS}
         rows = []
         long_rows = []
         for key, r in ev["attacks"].items():

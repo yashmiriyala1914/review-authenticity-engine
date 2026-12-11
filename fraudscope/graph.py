@@ -116,7 +116,19 @@ def build_reviewer_graph(
 
 
 def _closest_gap_score(a: np.ndarray, b: np.ndarray) -> float:
-    gap = min(abs(x - y) for x in a for y in b)
+    """Return exp(-min_gap / 1 day) for two sorted timestamp arrays."""
+    i = j = 0
+    gap = math.inf
+    while i < len(a) and j < len(b):
+        diff = abs(float(a[i]) - float(b[j]))
+        if diff < gap:
+            gap = diff
+            if gap == 0.0:
+                break
+        if a[i] < b[j]:
+            i += 1
+        else:
+            j += 1
     return math.exp(-gap / DAY_SECONDS)
 
 

@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from .. import model as clf
-from ..attacks import ATTACKS, apply_attack
+from ..attacks import ATTACK_LABELS, ATTACKS, apply_attack
 from ..config import MODEL_ID, UNCERTAIN_HIGH, UNCERTAIN_LOW
 from .html_parts import legend, token_highlight
 from .palette import ATTR_NEG, ATTR_POS, GRID, INK, VERDICT_COLORS
@@ -32,15 +32,7 @@ EXAMPLES = {
     ),
 }
 
-EDIT_LABELS = {
-    "original": "Original text",
-    "typos": "Typos",
-    "homoglyphs": "Look-alike characters",
-    "synonym_swap": "Synonym swap",
-    "add_flaw_sentence": "Add a minor complaint",
-    "lowercase_no_punct": "Lowercase, no punctuation",
-    "word_dropout": "Drop 15% of words",
-}
+EDIT_LABELS = {"original": "Original text", **ATTACK_LABELS}
 
 
 def _rgb(c: tuple[int, int, int]) -> str:

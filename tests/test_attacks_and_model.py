@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import pandas as pd
 
 from fraudscope import attacks
 from fraudscope.audit import text_audit
 from fraudscope.model import verdict_for
+from scripts.generate_fakes import configure_tokenizer
 
 TEXT = "Amazing product, highly recommend it. Works great and the quality is excellent."
 
@@ -37,3 +40,20 @@ def test_text_audit_flags_short_repetitive_tier():
     rows = {r["tier"]: r for r in text_audit(df)}
     assert rows[3]["top_first_word"] == "group" and rows[3]["top_first_word_share"] == 1.0
     assert rows[3]["mean_words"] < rows[0]["mean_words"]
+
+
+def test_attack_labels_match_registered_attacks():
+    assert set(attacks.ATTACK_LABELS) == set(attacks.ATTACKS)
+    assert all(isinstance(v, str) and v.strip() for v in attacks.ATTACK_LABELS.values())
+
+
+def test_generate_fakes_configure_tokenizer_sets_pad_token():
+    no_pad = SimpleNamespace(pad_token=None, eos_token="<eos>", padding_side="right")
+    configure_tokenizer(no_pad)
+    assert no_pad.padding_side == "left"
+    assert no_pad.pad_token == "<eos>"
+
+    has_pad = SimpleNamespace(pad_token="<pad>", eos_token="<eos>", padding_side="right")
+    configure_tokenizer(has_pad)
+    assert has_pad.padding_side == "left"
+    assert has_pad.pad_token == "<pad>"

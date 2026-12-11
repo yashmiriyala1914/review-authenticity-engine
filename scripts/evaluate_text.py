@@ -22,7 +22,7 @@ from fraudscope import datasets  # noqa: E402
 from fraudscope.attacks import ATTACKS, apply_attack  # noqa: E402
 from fraudscope.config import MODEL_ID, RESULTS_DIR  # noqa: E402
 from fraudscope.metrics import binary_report, reliability_curve  # noqa: E402
-from fraudscope.model import load_model, make_predict_fn  # noqa: E402
+from fraudscope.model import load_calibration, load_model, make_predict_fn  # noqa: E402
 
 
 def main() -> None:
@@ -50,7 +50,8 @@ def main() -> None:
         df = df.reset_index(drop=True)
 
     tokenizer, model = load_model(args.model)
-    predict = make_predict_fn(tokenizer, model, batch_size=32)
+    temperature, max_length = load_calibration(args.model)
+    predict = make_predict_fn(tokenizer, model, batch_size=32, temperature=temperature, max_length=max_length)
 
     t0 = time.time()
     texts = df["text"].tolist()

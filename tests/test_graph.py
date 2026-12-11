@@ -1,3 +1,6 @@
+import math
+
+import numpy as np
 import pandas as pd
 
 from fraudscope import graph as gr
@@ -67,3 +70,14 @@ def test_fraudar_finds_dense_block():
 def test_evaluate_flagged():
     res = gr.evaluate_flagged({"a", "b", "x"}, {"a": True, "b": True, "c": True, "x": False})
     assert res["precision"] == 2 / 3 and res["recall"] == 2 / 3
+
+
+def test_closest_gap_score_matches_bruteforce():
+    pairs = [
+        (np.array([10.0, 100.0, 500.0]), np.array([150.0, 490.0])),
+        (np.array([0.0, 86_400.0]), np.array([86_400.0, 200_000.0])),
+        (np.array([1000.0]), np.array([500.0, 1500.0])),
+    ]
+    for a, b in pairs:
+        expected = math.exp(-min(abs(x - y) for x in a for y in b) / gr.DAY_SECONDS)
+        assert math.isclose(gr._closest_gap_score(a, b), expected, rel_tol=1e-12)

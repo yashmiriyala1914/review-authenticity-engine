@@ -30,7 +30,8 @@ def load_ring_reviews(path: Path = RINGS_PATH) -> pd.DataFrame:
                 "asin": r.get("asin"),
                 "cluster_id": ring.get("cluster_id"),
             })
-    df = pd.DataFrame(rows)
+    columns = ["text", "label", "tier", "user_id", "asin", "cluster_id"]
+    df = pd.DataFrame(rows, columns=columns)
     df["source"] = "rings"
     return df
 

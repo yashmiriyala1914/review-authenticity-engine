@@ -84,6 +84,15 @@ ATTACKS: dict[str, Callable[[str, random.Random], str]] = {
     "word_dropout": word_dropout,
 }
 
+ATTACK_LABELS: dict[str, str] = {
+    "typos": "Typos",
+    "homoglyphs": "Look-alike characters",
+    "synonym_swap": "Synonym swap",
+    "add_flaw_sentence": "Add a minor complaint",
+    "lowercase_no_punct": "Lowercase, no punctuation",
+    "word_dropout": "Drop 15% of words",
+}
+
 
 def apply_attack(name: str, texts: list[str], seed: int = 0) -> list[str]:
     rng = random.Random(seed)

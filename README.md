@@ -149,4 +149,4 @@ streamlit run app.py
 - Graph edge weights were set by hand.
 - The cluster view is a static export from one run.
 
-Model card: [MODEL_CARD.md](MODEL_CARD.md). Licence: MIT.
+Model card: [MODEL_CARD.md](MODEL_CARD.md). Audit & status: [EXISTING_PROJECT_AUDIT.md](EXISTING_PROJECT_AUDIT.md), [AUDIT.md](AUDIT.md), [STATUS.md](STATUS.md). Licence: MIT.
