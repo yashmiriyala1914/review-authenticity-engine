@@ -64,7 +64,20 @@ def run(df, embeddings, weights, args) -> dict:
 
     g = gr.build_reviewer_graph(df, embeddings, weights=weights, edge_threshold=args.edge_threshold)
     communities = gr.detect_communities(g, seed=args.seed)
-    clusters = gr.score_clusters(g, communities, user_products, args.min_size, args.max_size)
+    user_fake_probs = None
+    user_fake_shares = None
+    if "p_fake" in df.columns:
+        user_fake_probs, user_fake_shares = gr.reviewer_fake_probabilities(df, "p_fake")
+    clusters = gr.score_clusters(
+        g,
+        communities,
+        user_products,
+        args.min_size,
+        args.max_size,
+        user_fake_probabilities=user_fake_probs,
+        user_fake_probability_shares=user_fake_shares,
+        nlp_weight=args.nlp_weight,
+    )
 
     top = clusters[: args.top_k]
     flagged = {u for c in top for u in c.users}
@@ -89,6 +102,8 @@ def main() -> None:
     ap.add_argument("--input")
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--no-text", action="store_true", help="skip sentence embeddings (behaviour only)")
+    ap.add_argument("--nlp-model", default=None, help="optional local or Hugging Face model ID for per-review probabilities")
+    ap.add_argument("--nlp-weight", type=float, default=0.0, help="optional cluster ranking weight for mean fake probability")
     ap.add_argument("--embedder", default="all-MiniLM-L6-v2")
     ap.add_argument("--ablate", action="store_true")
     ap.add_argument("--edge-threshold", type=float, default=0.15)
@@ -105,6 +120,9 @@ def main() -> None:
 
     df, name = load_input(args)
     df = df.dropna(subset=["user_id", "asin", "timestamp"]).reset_index(drop=True)
+    if args.nlp_model:
+        from fraudscope.model import score_fake_probabilities
+        df["p_fake"] = score_fake_probabilities(df["text"].astype(str).tolist(), args.nlp_model)
     is_fake = df.groupby("user_id")["label"].max().astype(bool).to_dict()
     embeddings = None if (args.no_text or args.demo) else user_embeddings(df, args.embedder)
 
@@ -147,8 +165,13 @@ def main() -> None:
                 "cluster_id": int(c.cluster_id),
                 "size": len(c.users),
                 "suspicion": round(c.suspicion, 4),
+                "mean_fake_probability": (
+                    round(c.mean_fake_probability, 6) if c.mean_fake_probability is not None else None
+                ),
                 "fake_ratio": float(np.mean([is_fake[u] for u in c.users])),
-                "reviews": reviews[["user_id", "asin", "text", "tier", "rating"]].head(40).to_dict("records"),
+                "reviews": reviews[
+                    [col for col in ("user_id", "asin", "text", "tier", "rating", "p_fake") if col in reviews.columns]
+                ].head(40).to_dict("records"),
             })
         Path(args.export_path).write_text(json.dumps(export, indent=2, default=str), encoding="utf-8")
         print(f"exported {len(export)} clusters to {args.export_path}")

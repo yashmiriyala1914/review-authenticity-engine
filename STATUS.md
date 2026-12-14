@@ -1,35 +1,46 @@
 # Project Status
 
 **Last Updated:** 2026-12-11  
-**Current Phase:** Phase 1 Complete (Awaiting Approval for Phase 2)  
-**Git Checkpoint:** Branch `backup-pre-phase1`, Tag `pre-phase1`
-
----
+**Current Phase:** Phase 2 Complete
 
 ## Phase Progress
 
 | Phase | Scope | Status |
-| :--- | :--- | :--- |
-| **Phase 0** | Repository audit (`EXISTING_PROJECT_AUDIT.md`) | Done |
-| **Phase 1** | Environment setup, bug fixes, regression tests | Done |
-| **Phase 2** | Data regeneration & generalizable text classifier | Pending approval |
-| **Phase 3** | Unified text + behaviour fusion & unsupervised ring export | Pending approval |
-| **Phase 4** | UI enhancements (batch CSV & live graph analysis) | Pending approval |
+|---|---|---|
+| Phase 0 | Repository audit | Complete |
+| Phase 1 | Environment setup, bug fixes, regression tests | Complete |
+| Phase 2 | Dataset preparation, classifier training, evaluation | Complete |
+| Phase 3 | Unified text + behavioural fusion and unsupervised fraud-ring detection | Pending |
+| Phase 4 | Batch CSV analysis and live graph analysis UI | Pending |
 
----
+## Phase 2 Achievements
 
-## Environment & Verification
+1. Combined Salminen and Ott review datasets.
+2. Implemented normalized-text leakage prevention across splits.
+3. Trained DistilBERT classifier for 3 epochs.
+4. Saved model at `models/distilbert_v2`.
+5. Added old-versus-new model comparison.
+6. Added validation-only threshold experiments.
+7. Added regression tests for model and threshold comparisons.
 
-- **Virtual Environment:** `.venv` created using local Python `3.12.10` (`C:\Users\yaswa\AppData\Local\Programs\Python\Python312\python.exe`; Python 3.11 is not installed locally, while `runtime.txt` and CI target Python 3.11).
-- **Dependencies:** `requirements-dev.txt` installed cleanly into `.venv`.
-- **Baseline (pre-fix):** `ruff check .` passed (`All checks passed!`), `pytest -v` passed (`25 passed in 17.22s`).
-- **Post-Phase 1:** `ruff check .` passed (`All checks passed!`), `pytest -v` passed (`29 passed in 2.95s`).
+## Model Performance
 
-## Phase 1 Changes
+| Dataset | Accuracy | F1 | ROC-AUC | FPR |
+|---|---:|---:|---:|---:|
+| Salminen | 93.57% | 93.72% | 97.82% | 10.05% |
+| Ott | 82.41% | 84.39% | 92.44% | 29.14% |
 
-1. Removed unused `python-louvain==0.16` from `requirements.txt` (graph clustering uses `nx.community.louvain_communities`).
-2. Added `configure_tokenizer()` in `scripts/generate_fakes.py` to set `padding_side = "left"` and fall back `pad_token = eos_token` when `pad_token is None`.
-3. Guarded empty DataFrame schema in `fraudscope/datasets.py::load_ring_reviews`.
-4. Centralized attack display labels into `fraudscope/attacks.py::ATTACK_LABELS` and reused them in `fraudscope/ui/score_tab.py` and `fraudscope/ui/method_tab.py`.
-5. Optimized `fraudscope/graph.py::_closest_gap_score` from $O(|a| \cdot |b|)$ to an $O(|a| + |b|)$ two-pointer scan over sorted timestamp arrays.
-6. Added 4 regression tests across `tests/test_attacks_and_model.py`, `tests/test_graph.py`, and `tests/test_rings.py`.
+Experimental threshold `0.8716` reduces Ott FPR to 13.25%, with an Ott F1 of 85.71%.
+
+## Verification
+
+- Latest test suite: 31 passed.
+- Git working tree: Clean.
+- Model weights: Saved and preserved.
+- Git checkpoint: `982bb64`.
+
+## Next Phase
+
+Phase 3: Integrate review-text predictions with reviewer behaviour and coordinated fraud-ring detection.
+
+Do not remove or replace existing working features.

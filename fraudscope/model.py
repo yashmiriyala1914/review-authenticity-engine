@@ -71,6 +71,25 @@ def make_predict_fn(
     return predict
 
 
+def score_fake_probabilities(
+    texts: Sequence[str],
+    model_id: str = MODEL_ID,
+    batch_size: int = 32,
+) -> np.ndarray:
+    """Score texts with a local or remote classifier without changing graph inputs."""
+    tokenizer, model = load_model(model_id)
+    temperature, max_length = load_calibration(model_id)
+    predict = make_predict_fn(
+        tokenizer,
+        model,
+        batch_size=batch_size,
+        temperature=temperature,
+        max_length=max_length,
+    )
+    probabilities = predict(texts)
+    return probabilities[:, 1]
+
+
 def make_explainer(predict_fn, tokenizer):
     import shap
 

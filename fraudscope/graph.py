@@ -48,6 +48,26 @@ class Cluster:
     products: int
     suspicion: float = 0.0
     extra: dict = field(default_factory=dict)
+    mean_fake_probability: float | None = None
+    fake_probability_share: float | None = None
+
+
+def reviewer_fake_probabilities(
+    df: pd.DataFrame,
+    probability_column: str = "p_fake",
+    threshold: float = 0.5,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Aggregate per-review probabilities to reviewer-level mean and fake share."""
+    if probability_column not in df.columns:
+        return {}, {}
+    required = {"user_id", probability_column}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"missing columns: {sorted(missing)}")
+    probabilities = df.groupby("user_id")[probability_column].agg(["mean", lambda x: (x >= threshold).mean()])
+    means = {str(u): float(v) for u, v in probabilities["mean"].items()}
+    shares = {str(u): float(v) for u, v in probabilities[probabilities.columns[1]].items()}
+    return means, shares
 
 
 def _seconds(ts: pd.Series) -> np.ndarray:
@@ -144,6 +164,9 @@ def score_clusters(
     user_products: Mapping[str, set] | None = None,
     min_size: int = 4,
     max_size: int = 30,
+    user_fake_probabilities: Mapping[str, float] | None = None,
+    user_fake_probability_shares: Mapping[str, float] | None = None,
+    nlp_weight: float = 0.0,
 ) -> list[Cluster]:
     """Rank communities by an unsupervised suspicion score (no labels).
 
@@ -179,7 +202,25 @@ def score_clusters(
             mean_overlap=mean("overlap"),
             products=len(products),
         )
+        if user_fake_probabilities:
+            values = [
+                float(user_fake_probabilities[u])
+                for u in members
+                if u in user_fake_probabilities and user_fake_probabilities[u] is not None
+            ]
+            if values:
+                c.mean_fake_probability = float(np.mean(values))
+        if user_fake_probability_shares:
+            values = [
+                float(user_fake_probability_shares[u])
+                for u in members
+                if u in user_fake_probability_shares and user_fake_probability_shares[u] is not None
+            ]
+            if values:
+                c.fake_probability_share = float(np.mean(values))
         c.suspicion = c.density * c.mean_weight
+        if nlp_weight and c.mean_fake_probability is not None:
+            c.suspicion += float(nlp_weight) * c.mean_fake_probability
         clusters.append(c)
     clusters.sort(key=lambda c: c.suspicion, reverse=True)
     return clusters

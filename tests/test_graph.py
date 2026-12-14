@@ -2,6 +2,8 @@ import math
 
 import numpy as np
 import pandas as pd
+import networkx as nx
+import pytest
 
 from fraudscope import graph as gr
 from fraudscope import synthetic as syn
@@ -81,3 +83,38 @@ def test_closest_gap_score_matches_bruteforce():
     for a, b in pairs:
         expected = math.exp(-min(abs(x - y) for x in a for y in b) / gr.DAY_SECONDS)
         assert math.isclose(gr._closest_gap_score(a, b), expected, rel_tol=1e-12)
+
+
+def test_reviewer_and_cluster_fake_probabilities_are_optional():
+    df = pd.DataFrame({
+        "user_id": ["a", "a", "b"],
+        "p_fake": [0.8, 0.6, 0.2],
+    })
+    means, shares = gr.reviewer_fake_probabilities(df)
+    assert means == {"a": 0.7, "b": 0.2}
+    assert shares == {"a": 1.0, "b": 0.0}
+
+    graph = nx.Graph()
+    graph.add_edge("a", "b", weight=0.9, timing=0.8, text=0.7, overlap=0.6)
+    cluster = gr.score_clusters(
+        graph,
+        [{"a", "b"}],
+        {"a": {"P1"}, "b": {"P2"}},
+        min_size=2,
+        max_size=2,
+        user_fake_probabilities=means,
+        nlp_weight=0.0,
+    )[0]
+    assert cluster.mean_fake_probability == pytest.approx(0.45)
+    assert cluster.suspicion == pytest.approx(0.9)
+
+    weighted = gr.score_clusters(
+        graph,
+        [{"a", "b"}],
+        {"a": {"P1"}, "b": {"P2"}},
+        min_size=2,
+        max_size=2,
+        user_fake_probabilities=means,
+        nlp_weight=0.2,
+    )[0]
+    assert weighted.suspicion == pytest.approx(0.99)

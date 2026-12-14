@@ -10,8 +10,8 @@ RINGS_PATH = ROOT / "detected_rings.json"
 RESULTS_DIR = ROOT / "results"
 
 # Hugging Face model id. Set MODEL_PATH to a local folder to skip the download.
-MODEL_ID = os.environ.get("MODEL_PATH", "Smitvkohale/review-authenticity-engine")
-MAX_LENGTH = 128
+MODEL_ID = os.environ.get("MODEL_PATH", str(ROOT / "models" / "distilbert_v2"))
+MAX_LENGTH = 256
 
 # Decision bands for a single review's fake probability.
 # Scores inside the uncertain band are routed to a human instead of auto-labelled.

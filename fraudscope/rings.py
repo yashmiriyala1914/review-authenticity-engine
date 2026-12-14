@@ -20,6 +20,7 @@ from .config import (
 
 SORT_OPTIONS = {
     "Planted-fake share, high to low": ("fake_ratio", True),
+    "Mean fake probability, high to low": ("mean_fake_probability", True),
     "Cluster size, large to small": ("size", True),
     "Cluster ID": ("cluster_id", False),
 }
@@ -71,6 +72,10 @@ def summarize_ring(ring: dict) -> dict:
     reviewers = {r.get("user_id") for r in reviews}
     products = {r.get("asin") for r in reviews if r.get("asin")}
     fake_ratio = float(ring.get("fake_ratio", 0.0))
+    probabilities = [
+        float(r["p_fake"]) for r in reviews
+        if isinstance(r.get("p_fake"), (int, float))
+    ]
     return {
         "cluster_id": ring.get("cluster_id"),
         "size": int(ring.get("size", len(reviewers))),
@@ -79,6 +84,7 @@ def summarize_ring(ring: dict) -> dict:
         "fake_ratio": fake_ratio,
         "risk": risk_level(fake_ratio),
         "artifacts": sum(is_low_quality_review(r.get("text", "")) for r in reviews),
+        "mean_fake_probability": sum(probabilities) / len(probabilities) if probabilities else None,
     }
 
 
@@ -111,4 +117,10 @@ def filter_and_sort(rings: list[dict], query: str = "", min_fake_ratio: float = 
     key, reverse = SORT_OPTIONS.get(sort, SORT_OPTIONS[next(iter(SORT_OPTIONS))])
     if key == "size":
         return sorted(kept, key=lambda r: int(r.get("size", len(r.get("reviews", [])))), reverse=reverse)
+    if key == "mean_fake_probability":
+        return sorted(
+            kept,
+            key=lambda r: summarize_ring(r).get("mean_fake_probability") or -1.0,
+            reverse=reverse,
+        )
     return sorted(kept, key=lambda r: r.get(key, 0), reverse=reverse)

@@ -163,6 +163,7 @@ def _ring_detail(ring: dict, hide_artifacts: bool) -> None:
                     "Label": rg.tier_name(r.get("tier")),
                     "Text": html.unescape(str(r.get("text", ""))).strip(),
                     "Rating": r.get("rating"),
+                    "Fake probability": r.get("p_fake"),
                     "Reviewer": r.get("user_id"),
                     "Product": r.get("asin"),
                 }
@@ -181,6 +182,7 @@ def _ring_detail(ring: dict, hide_artifacts: bool) -> None:
                 "Label": st.column_config.TextColumn(width="medium"),
                 "Text": st.column_config.TextColumn(width="large"),
                 "Rating": st.column_config.NumberColumn(format="%.0f", width="small"),
+                "Fake probability": st.column_config.ProgressColumn(format="percent", min_value=0.0, max_value=1.0),
             },
         )
 
