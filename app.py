@@ -3,7 +3,7 @@
 import streamlit as st
 
 from fraudscope.config import MODEL_URL, NOTEBOOK_URL, REPO_URL
-from fraudscope.ui import method_tab, rings_tab, score_tab
+from fraudscope.ui import method_tab, product_tab, rings_tab, score_tab
 from fraudscope.ui.style import CSS
 
 st.set_page_config(page_title="Review Authenticity Engine", layout="wide", initial_sidebar_state="collapsed")
@@ -27,9 +27,13 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-score, rings, method = st.tabs(["Score a review", "Coordinated clusters", "Method and results"])
+score, product, rings, method = st.tabs(
+    ["Score a review", "Product analysis", "Coordinated clusters", "Method and results"]
+)
 with score:
     score_tab.render()
+with product:
+    product_tab.render()
 with rings:
     rings_tab.render()
 with method:
