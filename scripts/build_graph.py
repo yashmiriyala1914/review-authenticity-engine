@@ -57,7 +57,7 @@ def user_embeddings(df: pd.DataFrame, model_name: str) -> dict:
     return {u: emb[idx["i"].to_numpy()].mean(axis=0) for u, idx in frame.groupby("user_id")}
 
 
-def run(df, embeddings, weights, args) -> dict:
+def run(df, embeddings, weights, args, nlp_weight_override: float | None = None) -> dict:
     is_fake = df.groupby("user_id")["label"].max().astype(bool).to_dict()
     user_tier = df.groupby("user_id")["tier"].max().to_dict()
     user_products = df.groupby("user_id")["asin"].apply(set).to_dict()
@@ -76,7 +76,7 @@ def run(df, embeddings, weights, args) -> dict:
         args.max_size,
         user_fake_probabilities=user_fake_probs,
         user_fake_probability_shares=user_fake_shares,
-        nlp_weight=args.nlp_weight,
+        nlp_weight=args.nlp_weight if nlp_weight_override is None else nlp_weight_override,
     )
 
     top = clusters[: args.top_k]
@@ -120,9 +120,14 @@ def main() -> None:
 
     df, name = load_input(args)
     df = df.dropna(subset=["user_id", "asin", "timestamp"]).reset_index(drop=True)
+    nlp_inference_status = "not_requested"
+    nlp_model = args.nlp_model
     if args.nlp_model:
         from fraudscope.model import score_fake_probabilities
         df["p_fake"] = score_fake_probabilities(df["text"].astype(str).tolist(), args.nlp_model)
+        nlp_inference_status = "executed"
+    elif "p_fake" in df.columns:
+        nlp_inference_status = "existing_column"
     is_fake = df.groupby("user_id")["label"].max().astype(bool).to_dict()
     embeddings = None if (args.no_text or args.demo) else user_embeddings(df, args.embedder)
 
@@ -132,6 +137,47 @@ def main() -> None:
     main_run = run(df, embeddings, gr.EdgeWeights(), args)
     clusters = main_run.pop("_clusters")
     result["louvain"] = main_run
+
+    p_fake_values = (
+        pd.to_numeric(df["p_fake"], errors="coerce").where(
+            lambda s: np.isfinite(s)
+        ) if "p_fake" in df.columns else pd.Series(dtype=float)
+    )
+    result["nlp"] = {
+        "inference_status": nlp_inference_status,
+        "model": nlp_model,
+        "weight": float(args.nlp_weight),
+        "reviews_scored": int(p_fake_values.notna().sum()),
+        "mean_fake_probability": (
+            float(p_fake_values.mean()) if p_fake_values.notna().any() else None
+        ),
+    }
+
+    graph_only_run = run(df, embeddings, gr.EdgeWeights(), args, nlp_weight_override=0.0)
+    graph_only_clusters = graph_only_run.pop("_clusters")
+    combined_clusters = clusters
+    graph_only_ranking = [c.cluster_id for c in graph_only_clusters]
+    combined_ranking = [c.cluster_id for c in combined_clusters]
+    result["nlp"]["graph_only_cluster_scores"] = [
+        {
+            "cluster_id": int(c.cluster_id),
+            "graph_suspicion": round(c.graph_suspicion, 8),
+        }
+        for c in graph_only_clusters[: args.top_k]
+    ]
+    result["nlp"]["combined_cluster_scores"] = [
+        {
+            "cluster_id": int(c.cluster_id),
+            "graph_suspicion": round(c.graph_suspicion, 8),
+            "mean_fake_probability": (
+                round(c.mean_fake_probability, 8) if c.mean_fake_probability is not None else None
+            ),
+            "nlp_contribution": round(c.nlp_contribution, 8),
+            "combined_suspicion": round(c.suspicion, 8),
+        }
+        for c in combined_clusters[: args.top_k]
+    ]
+    result["nlp"]["cluster_ranking_changed"] = graph_only_ranking != combined_ranking
 
     window = gr.coreview_window_baseline(df, window_hours=48)
     result["baseline_48h_window"] = gr.evaluate_flagged({u for c in window for u in c}, is_fake)

@@ -50,6 +50,8 @@ class Cluster:
     extra: dict = field(default_factory=dict)
     mean_fake_probability: float | None = None
     fake_probability_share: float | None = None
+    graph_suspicion: float = 0.0
+    nlp_contribution: float = 0.0
 
 
 def reviewer_fake_probabilities(
@@ -64,9 +66,18 @@ def reviewer_fake_probabilities(
     missing = required - set(df.columns)
     if missing:
         raise ValueError(f"missing columns: {sorted(missing)}")
-    probabilities = df.groupby("user_id")[probability_column].agg(["mean", lambda x: (x >= threshold).mean()])
+    data = df[["user_id", probability_column]].copy()
+    data[probability_column] = pd.to_numeric(data[probability_column], errors="coerce")
+    data = data[np.isfinite(data[probability_column])]
+    if data.empty:
+        return {}, {}
+
+    probabilities = data.groupby("user_id")[probability_column].agg(
+        mean="mean",
+        fake_share=lambda x: float((x >= threshold).mean()),
+    )
     means = {str(u): float(v) for u, v in probabilities["mean"].items()}
-    shares = {str(u): float(v) for u, v in probabilities[probabilities.columns[1]].items()}
+    shares = {str(u): float(v) for u, v in probabilities["fake_share"].items()}
     return means, shares
 
 
@@ -203,24 +214,36 @@ def score_clusters(
             products=len(products),
         )
         if user_fake_probabilities:
-            values = [
-                float(user_fake_probabilities[u])
-                for u in members
-                if u in user_fake_probabilities and user_fake_probabilities[u] is not None
-            ]
+            values = []
+            for u in members:
+                if u not in user_fake_probabilities or user_fake_probabilities[u] is None:
+                    continue
+                try:
+                    value = float(user_fake_probabilities[u])
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(value):
+                    values.append(value)
             if values:
                 c.mean_fake_probability = float(np.mean(values))
         if user_fake_probability_shares:
-            values = [
-                float(user_fake_probability_shares[u])
-                for u in members
-                if u in user_fake_probability_shares and user_fake_probability_shares[u] is not None
-            ]
+            values = []
+            for u in members:
+                if u not in user_fake_probability_shares or user_fake_probability_shares[u] is None:
+                    continue
+                try:
+                    value = float(user_fake_probability_shares[u])
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(value):
+                    values.append(value)
             if values:
                 c.fake_probability_share = float(np.mean(values))
-        c.suspicion = c.density * c.mean_weight
+        c.graph_suspicion = c.density * c.mean_weight
+        c.suspicion = c.graph_suspicion
         if nlp_weight and c.mean_fake_probability is not None:
-            c.suspicion += float(nlp_weight) * c.mean_fake_probability
+            c.nlp_contribution = float(nlp_weight) * c.mean_fake_probability
+            c.suspicion += c.nlp_contribution
         clusters.append(c)
     clusters.sort(key=lambda c: c.suspicion, reverse=True)
     return clusters

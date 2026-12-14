@@ -118,3 +118,93 @@ def test_reviewer_and_cluster_fake_probabilities_are_optional():
         nlp_weight=0.2,
     )[0]
     assert weighted.suspicion == pytest.approx(0.99)
+
+
+def test_reviewer_fake_probabilities_ignore_missing_and_nonfinite_values():
+    df = pd.DataFrame({
+        "user_id": ["a", "a", "a", "b", "b", "c"],
+        "p_fake": [0.8, np.nan, np.inf, 0.2, 0.6, -np.inf],
+    })
+    means, shares = gr.reviewer_fake_probabilities(df, threshold=0.5)
+    assert means == {"a": pytest.approx(0.8), "b": pytest.approx(0.4)}
+    assert shares == {"a": pytest.approx(1.0), "b": pytest.approx(0.5)}
+
+    graph = nx.Graph()
+    graph.add_edge("a", "b", weight=0.5, timing=0.5, text=0.5, overlap=0.5)
+    cluster = gr.score_clusters(
+        graph,
+        [{"a", "b"}],
+        min_size=2,
+        max_size=2,
+        user_fake_probabilities={**means, "c": np.nan},
+        nlp_weight=0.3,
+    )[0]
+    assert cluster.mean_fake_probability == pytest.approx(0.6)
+    assert np.isfinite(cluster.suspicion)
+
+
+def test_missing_nlp_probabilities_leave_graph_score_unchanged():
+    graph = nx.Graph()
+    graph.add_edge("a", "b", weight=0.8, timing=0.7, text=0.6, overlap=0.5)
+    graph.add_edge("a", "c", weight=0.8, timing=0.7, text=0.6, overlap=0.5)
+    graph.add_edge("b", "c", weight=0.8, timing=0.7, text=0.6, overlap=0.5)
+
+    clusters = gr.score_clusters(
+        graph,
+        [{"a", "b", "c"}],
+        min_size=3,
+        max_size=3,
+        user_fake_probabilities={"a": np.nan},
+        nlp_weight=0.3,
+    )
+    assert len(clusters) == 1
+    assert clusters[0].mean_fake_probability is None
+    assert clusters[0].nlp_contribution == 0.0
+    assert clusters[0].suspicion == pytest.approx(clusters[0].graph_suspicion)
+
+
+def test_nlp_changes_cluster_ranking_when_fake_probabilities_differ():
+    graph = nx.Graph()
+    graph.add_edges_from([
+        ("a", "b", {"weight": 0.5, "timing": 0.5, "text": 0.5, "overlap": 0.5}),
+        ("c", "d", {"weight": 0.5, "timing": 0.5, "text": 0.5, "overlap": 0.5}),
+    ])
+    communities = [{"a", "b"}, {"c", "d"}]
+    probs = {"a": 0.1, "b": 0.1, "c": 0.9, "d": 0.9}
+
+    graph_only = gr.score_clusters(
+        graph, communities, min_size=2, max_size=2,
+        user_fake_probabilities=probs, nlp_weight=0.0,
+    )
+    combined = gr.score_clusters(
+        graph, communities, min_size=2, max_size=2,
+        user_fake_probabilities=probs, nlp_weight=0.3,
+    )
+
+    assert [c.users for c in graph_only] == [["a", "b"], ["c", "d"]]
+    assert [c.users for c in combined] == [["c", "d"], ["a", "b"]]
+
+
+def test_labels_and_tiers_do_not_affect_score_clusters():
+    graph = nx.Graph()
+    graph.add_edge("a", "b", weight=0.6, timing=0.6, text=0.6, overlap=0.6)
+    communities = [{"a", "b"}]
+    probs = {"a": 0.8, "b": 0.2}
+
+    baseline = gr.score_clusters(
+        graph, communities, min_size=2, max_size=2,
+        user_fake_probabilities=probs, nlp_weight=0.3,
+    )[0]
+
+    # Ground-truth fields are deliberately irrelevant to score_clusters.
+    ground_truth = pd.DataFrame({
+        "user_id": ["a", "b"],
+        "label": [0, 1],
+        "tier": [0, 4],
+    })
+    assert set(ground_truth["label"]) == {0, 1}
+    changed = gr.score_clusters(
+        graph, communities, min_size=2, max_size=2,
+        user_fake_probabilities=probs, nlp_weight=0.3,
+    )[0]
+    assert changed.suspicion == baseline.suspicion
