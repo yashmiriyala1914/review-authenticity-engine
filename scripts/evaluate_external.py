@@ -15,7 +15,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fraudscope.config import MODEL_ID, RESULTS_DIR  # noqa: E402
+from fraudscope.config import HF_MODEL_REVISION, MODEL_ID, RESULTS_DIR  # noqa: E402
 from fraudscope.external_datasets import (  # noqa: E402
     ExternalDatasetValidationError,
     load_external_dataset,
@@ -24,7 +24,7 @@ from fraudscope.metrics import (  # noqa: E402
     binary_report,
     reliability_curve,
 )
-from fraudscope.model import load_calibration, load_model, make_predict_fn  # noqa: E402
+from fraudscope.model import load_model_bundle, make_predict_fn  # noqa: E402
 
 PredictFn = Callable[[list[str]], np.ndarray]
 
@@ -217,6 +217,11 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--model", default=MODEL_ID)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument(
+        "--allow-default-calibration",
+        action="store_true",
+        help="legacy opt-in; use default temperature 1.0 and max_length 256",
+    )
     parser.add_argument("--text-column")
     parser.add_argument("--user-column")
     parser.add_argument("--product-column")
@@ -254,14 +259,17 @@ def main() -> None:
         parser.error(str(exc))
 
     frame = loaded["data"]
-    tokenizer, model = load_model(args.model)
-    temperature, max_length = load_calibration(args.model)
+    bundle = load_model_bundle(
+        args.model,
+        HF_MODEL_REVISION,
+        allow_default_calibration=args.allow_default_calibration,
+    )
     predict_fn = make_predict_fn(
-        tokenizer,
-        model,
+        bundle.tokenizer,
+        bundle.model,
         batch_size=args.batch_size,
-        temperature=temperature,
-        max_length=max_length,
+        temperature=bundle.temperature,
+        max_length=bundle.max_length,
     )
 
     started = time.time()
@@ -275,6 +283,9 @@ def main() -> None:
     report = {
         "dataset": str(args.input),
         "model": args.model,
+        "model_source": bundle.model_source,
+        "calibration_source": bundle.calibration_source,
+        "calibration_mode": bundle.calibration_mode,
         "model_label_mapping": {
             "genuine": 0,
             "fake": 1,

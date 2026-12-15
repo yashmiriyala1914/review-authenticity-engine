@@ -102,8 +102,22 @@ def main() -> None:
     ap.add_argument("--input")
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--no-text", action="store_true", help="skip sentence embeddings (behaviour only)")
-    ap.add_argument("--nlp-model", default=None, help="optional local or Hugging Face model ID for per-review probabilities")
-    ap.add_argument("--nlp-weight", type=float, default=0.0, help="optional cluster ranking weight for mean fake probability")
+    ap.add_argument(
+        "--nlp-model",
+        default=None,
+        help="optional local or Hugging Face model ID for per-review probabilities",
+    )
+    ap.add_argument(
+        "--allow-default-calibration",
+        action="store_true",
+        help="legacy opt-in; use default temperature 1.0 and max_length 256",
+    )
+    ap.add_argument(
+        "--nlp-weight",
+        type=float,
+        default=0.0,
+        help="optional cluster ranking weight for mean fake probability",
+    )
     ap.add_argument("--embedder", default="all-MiniLM-L6-v2")
     ap.add_argument("--ablate", action="store_true")
     ap.add_argument("--edge-threshold", type=float, default=0.15)
@@ -124,7 +138,11 @@ def main() -> None:
     nlp_model = args.nlp_model
     if args.nlp_model:
         from fraudscope.model import score_fake_probabilities
-        df["p_fake"] = score_fake_probabilities(df["text"].astype(str).tolist(), args.nlp_model)
+        df["p_fake"] = score_fake_probabilities(
+            df["text"].astype(str).tolist(),
+            args.nlp_model,
+            allow_default_calibration=args.allow_default_calibration,
+        )
         nlp_inference_status = "executed"
     elif "p_fake" in df.columns:
         nlp_inference_status = "existing_column"

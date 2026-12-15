@@ -8,13 +8,14 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fraudscope.config import HF_MODEL_REVISION
 from fraudscope.metrics import binary_report
-from fraudscope.model import load_calibration, load_model, make_predict_fn
-
+from fraudscope.model import load_model_bundle, make_predict_fn
 
 NEW_MODEL = "models/distilbert_v2"
 
@@ -51,14 +52,30 @@ def select_validation_thresholds(y_true, scores) -> dict[str, float]:
     return thresholds
 
 
-def evaluate_scores(model_id: str, frame: pd.DataFrame) -> tuple[np.ndarray, dict]:
-    import numpy as np
-
-    tokenizer, model = load_model(model_id)
-    temperature, max_length = load_calibration(model_id)
-    predict = make_predict_fn(tokenizer, model, batch_size=32, temperature=temperature, max_length=max_length)
+def evaluate_scores(
+    model_id: str,
+    frame: pd.DataFrame,
+    *,
+    allow_default_calibration: bool = False,
+) -> tuple[np.ndarray, dict]:
+    bundle = load_model_bundle(
+        model_id,
+        HF_MODEL_REVISION,
+        allow_default_calibration=allow_default_calibration,
+    )
+    predict = make_predict_fn(
+        bundle.tokenizer,
+        bundle.model,
+        batch_size=32,
+        temperature=bundle.temperature,
+        max_length=bundle.max_length,
+    )
     scores = predict(frame["text"].astype(str).tolist())[:, 1]
-    return scores, {"temperature": temperature, "max_length": max_length}
+    return scores, {
+        "temperature": bundle.temperature,
+        "max_length": bundle.max_length,
+        "calibration_mode": bundle.calibration_mode,
+    }
 
 
 def main() -> None:
@@ -69,6 +86,11 @@ def main() -> None:
     parser.add_argument("--ott-split", default="data/splits/test_ott.parquet")
     parser.add_argument("--json-out", default="results/threshold_comparison.json")
     parser.add_argument("--csv-out", default="results/threshold_comparison.csv")
+    parser.add_argument(
+        "--allow-default-calibration",
+        action="store_true",
+        help="legacy opt-in; use default temperature 1.0 and max_length 256",
+    )
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -76,12 +98,20 @@ def main() -> None:
     salminen = pd.read_parquet(root / args.salminen_split)
     ott = pd.read_parquet(root / args.ott_split)
 
-    validation_scores, calibration = evaluate_scores(args.new_model, validation)
+    validation_scores, calibration = evaluate_scores(
+        args.new_model,
+        validation,
+        allow_default_calibration=args.allow_default_calibration,
+    )
     thresholds = select_validation_thresholds(validation["label"].to_numpy(), validation_scores)
 
     rows = []
     for dataset_name, frame in (("Salminen", salminen), ("Ott", ott)):
-        test_scores, _ = evaluate_scores(args.new_model, frame)
+        test_scores, _ = evaluate_scores(
+            args.new_model,
+            frame,
+            allow_default_calibration=args.allow_default_calibration,
+        )
         for threshold_name, threshold in thresholds.items():
             report = binary_report(frame["label"].to_numpy(), test_scores, threshold=threshold)
             rows.append({"dataset": dataset_name, "threshold_name": threshold_name,

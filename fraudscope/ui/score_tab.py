@@ -10,8 +10,9 @@ import streamlit as st
 
 from .. import model as clf
 from ..attacks import ATTACK_LABELS, ATTACKS, apply_attack
-from ..config import MODEL_ID, UNCERTAIN_HIGH, UNCERTAIN_LOW
+from ..config import HF_MODEL_REVISION, MODEL_ID, UNCERTAIN_HIGH, UNCERTAIN_LOW
 from .html_parts import legend, token_highlight
+from .model_runtime import get_model_runtime, runtime_cache_key
 from .palette import ATTR_NEG, ATTR_POS, GRID, INK, VERDICT_COLORS
 
 EXAMPLES = {
@@ -40,26 +41,28 @@ def _rgb(c: tuple[int, int, int]) -> str:
 
 
 @st.cache_resource(show_spinner=False)
-def _model():
-    tokenizer, model = clf.load_model(MODEL_ID)
-    return tokenizer, model, clf.make_predict_fn(tokenizer, model)
+def _model(runtime_key: str):
+    runtime = get_model_runtime(MODEL_ID, HF_MODEL_REVISION)
+    if runtime.cache_key != runtime_key:
+        runtime_key = runtime.cache_key
+    return runtime.tokenizer, runtime.model, runtime.predict
 
 
 @st.cache_resource(show_spinner=False)
-def _explainer():
-    tokenizer, _, predict = _model()
+def _explainer(runtime_key: str):
+    tokenizer, _, predict = _model(runtime_key)
     return clf.make_explainer(predict, tokenizer)
 
 
 @st.cache_data(show_spinner=False, max_entries=256)
-def _scores(texts: tuple[str, ...]) -> list[float]:
-    _, _, predict = _model()
+def _scores(texts: tuple[str, ...], runtime_key: str) -> list[float]:
+    _, _, predict = _model(runtime_key)
     return [float(p) for p in predict(list(texts))[:, 1]]
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
-def _explain(text: str):
-    return clf.explain_tokens(_explainer(), text)
+def _explain(text: str, runtime_key: str):
+    return clf.explain_tokens(_explainer(runtime_key), text)
 
 
 def _use_example() -> None:
@@ -133,6 +136,7 @@ def _stress_chart(frame: pd.DataFrame) -> alt.LayerChart:
 def render() -> None:
     st.session_state.setdefault("review_text", "")
     st.session_state.setdefault("scored_text", "")
+    runtime_key = runtime_cache_key(MODEL_ID, HF_MODEL_REVISION)
 
     left, right = st.columns([1.15, 1], gap="large")
     with left:
@@ -156,7 +160,7 @@ def render() -> None:
             return
         try:
             with st.spinner("Loading model and scoring"):
-                p = _scores((text,))[0]
+                p = _scores((text,), runtime_key)[0]
         except Exception as exc:  # network or model-hub failures
             st.error(f"Could not score the review: {exc}")
             return
@@ -179,7 +183,7 @@ def render() -> None:
         st.subheader("Which words drove the score", anchor=False)
         try:
             with st.spinner("Computing attributions"):
-                pairs, base = _explain(text)
+                pairs, base = _explain(text, runtime_key)
             c1, c2 = st.columns([1.3, 1], gap="large")
             with c1:
                 st.markdown(
@@ -208,7 +212,7 @@ def render() -> None:
         key="stress_choice", label_visibility="collapsed",
     )
     variants = {"original": text} | {name: apply_attack(name, [text], seed=0)[0] for name in ATTACKS}
-    probs = _scores(tuple(variants.values()))
+    probs = _scores(tuple(variants.values()), runtime_key)
     frame = pd.DataFrame({
         "key": list(variants),
         "edit": [EDIT_LABELS[k] for k in variants],

@@ -20,9 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fraudscope import datasets  # noqa: E402
 from fraudscope.attacks import ATTACKS, apply_attack  # noqa: E402
-from fraudscope.config import MODEL_ID, RESULTS_DIR  # noqa: E402
+from fraudscope.config import HF_MODEL_REVISION, MODEL_ID, RESULTS_DIR  # noqa: E402
 from fraudscope.metrics import binary_report, reliability_curve  # noqa: E402
-from fraudscope.model import load_calibration, load_model, make_predict_fn  # noqa: E402
+from fraudscope.model import load_model_bundle, make_predict_fn  # noqa: E402
 
 
 def main() -> None:
@@ -37,6 +37,11 @@ def main() -> None:
     ap.add_argument("--no-attacks", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out")
+    ap.add_argument(
+        "--allow-default-calibration",
+        action="store_true",
+        help="legacy opt-in; use default temperature 1.0 and max_length 256",
+    )
     args = ap.parse_args()
 
     kwargs = {}
@@ -49,9 +54,18 @@ def main() -> None:
         df = df.groupby("label", group_keys=False).apply(lambda g: g.sample(frac=frac, random_state=args.seed))
         df = df.reset_index(drop=True)
 
-    tokenizer, model = load_model(args.model)
-    temperature, max_length = load_calibration(args.model)
-    predict = make_predict_fn(tokenizer, model, batch_size=32, temperature=temperature, max_length=max_length)
+    bundle = load_model_bundle(
+        args.model,
+        HF_MODEL_REVISION,
+        allow_default_calibration=args.allow_default_calibration,
+    )
+    predict = make_predict_fn(
+        bundle.tokenizer,
+        bundle.model,
+        batch_size=32,
+        temperature=bundle.temperature,
+        max_length=bundle.max_length,
+    )
 
     t0 = time.time()
     texts = df["text"].tolist()
@@ -62,6 +76,9 @@ def main() -> None:
         "dataset": args.dataset,
         "path": args.path,
         "model": args.model,
+        "model_source": bundle.model_source,
+        "calibration_source": bundle.calibration_source,
+        "calibration_mode": bundle.calibration_mode,
         "n": int(len(df)),
         "seconds_per_review": secs / max(1, len(df)),
         "overall": binary_report(df["label"], df["p_fake"]),

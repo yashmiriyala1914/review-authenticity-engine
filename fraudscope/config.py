@@ -9,8 +9,11 @@ ROOT = Path(__file__).resolve().parent.parent
 RINGS_PATH = ROOT / "detected_rings.json"
 RESULTS_DIR = ROOT / "results"
 
-# Hugging Face model id. Set MODEL_PATH to a local folder to skip the download.
-MODEL_ID = os.environ.get("MODEL_PATH", str(ROOT / "models" / "distilbert_v2"))
+# Model locations. MODEL_PATH remains an explicit override for hosted or local loading.
+LOCAL_MODEL_ID = str(ROOT / "models" / "distilbert_v2")
+HF_MODEL_ID = "yaswanthmiriyala/review-authenticity-engine-v2"
+MODEL_ID = os.environ.get("MODEL_PATH", HF_MODEL_ID)
+HF_MODEL_REVISION = os.environ.get("HF_MODEL_REVISION", "main")
 MAX_LENGTH = 256
 
 # Decision bands for a single review's fake probability.

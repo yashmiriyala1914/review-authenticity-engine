@@ -7,13 +7,14 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from ..config import MODEL_ID
+from ..config import HF_MODEL_REVISION, MODEL_ID
 from ..pipeline import (
     PipelineInferenceError,
     PipelineValidationError,
     analyze_application_csv,
     prepare_application_frame,
 )
+from .model_runtime import get_model_runtime
 
 SUPPORTED_COLUMNS = {
     "Review text": ("text", "review", "review_text", "content"),
@@ -175,6 +176,13 @@ def render() -> None:
     if st.button("Run product analysis", type="primary"):
         with st.spinner("Scoring individual reviews and detecting reviewer groups"):
             try:
+                runtime = get_model_runtime(MODEL_ID, HF_MODEL_REVISION)
+
+                def runtime_score_fn(texts, model_id, batch_size):
+                    del model_id
+                    del batch_size
+                    return runtime.score_fake_probabilities(texts)
+
                 result = analyze_application_csv(
                     source=prepared,
                     product_id=selected_product,
@@ -183,6 +191,7 @@ def render() -> None:
                     nlp_weight=float(nlp_weight),
                     use_embeddings=use_embeddings,
                     embedder="all-MiniLM-L6-v2",
+                    score_fn=runtime_score_fn,
                 )
                 st.session_state["product_analysis_result"] = result
             except (PipelineValidationError, PipelineInferenceError) as exc:

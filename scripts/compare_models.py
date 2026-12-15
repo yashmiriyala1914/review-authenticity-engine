@@ -12,9 +12,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fraudscope.config import HF_MODEL_REVISION
 from fraudscope.metrics import binary_report
-from fraudscope.model import load_calibration, load_model, make_predict_fn
-
+from fraudscope.model import load_model_bundle, make_predict_fn
 
 OLD_MODEL = "Smitvkohale/review-authenticity-engine"
 NEW_MODEL = "models/distilbert_v2"
@@ -31,20 +31,29 @@ METRIC_COLUMNS = (
 )
 
 
-def evaluate_model(model_id: str, frame: pd.DataFrame) -> dict:
-    tokenizer, model = load_model(model_id)
-    temperature, max_length = load_calibration(model_id)
+def evaluate_model(
+    model_id: str,
+    frame: pd.DataFrame,
+    *,
+    allow_default_calibration: bool = False,
+) -> dict:
+    bundle = load_model_bundle(
+        model_id,
+        HF_MODEL_REVISION,
+        allow_default_calibration=allow_default_calibration,
+    )
     predict = make_predict_fn(
-        tokenizer,
-        model,
+        bundle.tokenizer,
+        bundle.model,
         batch_size=32,
-        temperature=temperature,
-        max_length=max_length,
+        temperature=bundle.temperature,
+        max_length=bundle.max_length,
     )
     probabilities = predict(frame["text"].astype(str).tolist())[:, 1]
     report = binary_report(frame["label"].to_numpy(), probabilities)
-    report["temperature"] = temperature
-    report["max_length"] = max_length
+    report["temperature"] = bundle.temperature
+    report["max_length"] = bundle.max_length
+    report["calibration_mode"] = bundle.calibration_mode
     return report
 
 
@@ -92,14 +101,35 @@ def main() -> None:
     parser.add_argument("--ott-split", default="data/splits/test_ott.parquet")
     parser.add_argument("--json-out", default="results/model_comparison.json")
     parser.add_argument("--csv-out", default="results/model_comparison.csv")
+    parser.add_argument(
+        "--allow-default-calibration",
+        action="store_true",
+        help="legacy opt-in; use default temperature 1.0 and max_length 256",
+    )
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     salminen = pd.read_parquet(root / args.salminen_split)
     ott = pd.read_parquet(root / args.ott_split)
-    salminen_old = evaluate_model(args.old_model, salminen)
-    salminen_new = evaluate_model(args.new_model, salminen)
-    ott_old = evaluate_model(args.old_model, ott)
-    ott_new = evaluate_model(args.new_model, ott)
+    salminen_old = evaluate_model(
+        args.old_model,
+        salminen,
+        allow_default_calibration=args.allow_default_calibration,
+    )
+    salminen_new = evaluate_model(
+        args.new_model,
+        salminen,
+        allow_default_calibration=args.allow_default_calibration,
+    )
+    ott_old = evaluate_model(
+        args.old_model,
+        ott,
+        allow_default_calibration=args.allow_default_calibration,
+    )
+    ott_new = evaluate_model(
+        args.new_model,
+        ott,
+        allow_default_calibration=args.allow_default_calibration,
+    )
     rows = comparison_table(
         {"old": salminen_old, "new": salminen_new},
         {"old": ott_old, "new": ott_new},
