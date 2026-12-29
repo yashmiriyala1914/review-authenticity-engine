@@ -13,8 +13,17 @@ RESULTS_DIR = ROOT / "results"
 LOCAL_MODEL_ID = str(ROOT / "models" / "distilbert_v2")
 HF_MODEL_ID = "yaswanthmiriyala/review-authenticity-engine-v2"
 MODEL_ID = os.environ.get("MODEL_PATH", HF_MODEL_ID)
-HF_MODEL_REVISION = os.environ.get("HF_MODEL_REVISION", "main")
+HF_MODEL_REVISION = os.environ.get("HF_MODEL_REVISION", "1614ca4cae7b5d1ccda94fba96237b4bed1f4ed7")
 MAX_LENGTH = 256
+
+# Conservative CSV upload limits for the public Streamlit demo.
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_CSV_ROWS = 2000
+
+# Conservative graph construction limits for the public Streamlit demo.
+MAX_GRAPH_USERS = 2000
+MAX_GRAPH_CANDIDATE_PAIRS = 50000
+MAX_GRAPH_EDGES = 25000
 
 # Decision bands for a single review's fake probability.
 # Scores inside the uncertain band are routed to a human instead of auto-labelled.
@@ -39,5 +48,5 @@ TIER_NAMES = {
 }
 
 REPO_URL = "https://github.com/smitkohale/review-authenticity-engine"
-MODEL_URL = "https://huggingface.co/Smitvkohale/review-authenticity-engine"
+MODEL_URL = f"https://huggingface.co/{HF_MODEL_ID}"
 NOTEBOOK_URL = f"{REPO_URL}/blob/main/review-authenticity-engine-training.ipynb"

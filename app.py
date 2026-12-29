@@ -14,9 +14,9 @@ st.markdown(
     <div class="app-header">
       <div class="app-kicker">Fake review detection, research demo</div>
       <h1>Review Authenticity Engine</h1>
-      <p>Scores single product reviews with a fine-tuned DistilBERT classifier, and looks for groups of
-      reviewer accounts acting together using a behaviour graph. Built on Amazon Electronics reviews with
-      planted synthetic fakes.</p>
+      <p>Scores individual product reviews with a calibrated DistilBERT v2 classifier, and detects coordinated
+      reviewer groups using a behaviour graph (with optional text-embedding similarity on graph edges).
+      Historical v1 research benchmarks are preserved in Method and results.</p>
       <div class="app-links">
         <a href="{REPO_URL}" target="_blank">Source code</a>
         <a href="{MODEL_URL}" target="_blank">Model on Hugging Face</a>

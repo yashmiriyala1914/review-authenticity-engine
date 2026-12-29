@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,14 @@ import numpy as np
 import pandas as pd
 
 from . import graph as gr
-from .config import MODEL_ID
+from .config import (
+    MAX_CSV_ROWS,
+    MAX_GRAPH_CANDIDATE_PAIRS,
+    MAX_GRAPH_EDGES,
+    MAX_GRAPH_USERS,
+    MAX_UPLOAD_BYTES,
+    MODEL_ID,
+)
 
 TEXT_ALIASES = ("text", "review", "review_text", "content")
 USER_ALIASES = ("user_id", "reviewer_id", "customer_id")
@@ -25,6 +33,20 @@ ALIAS_MAP = {
     "timestamp": TIMESTAMP_ALIASES,
     "rating": RATING_ALIASES,
 }
+SAFE_PREDICTION_COLUMNS = (
+    "text",
+    "p_fake",
+    "p_genuine",
+    "predicted_label",
+    "classification_threshold",
+    "user_id",
+    "asin",
+    "timestamp",
+    "rating",
+)
+
+
+CSV_ENCODINGS = ("utf-8-sig", "cp1252")
 
 
 class PipelineValidationError(ValueError):
@@ -35,8 +57,64 @@ class PipelineInferenceError(RuntimeError):
     """Raised when the configured review classifier fails."""
 
 
+def read_csv_with_encoding_fallback(
+    source: str | Path | Any,
+    *,
+    nrows: int | None = None,
+) -> pd.DataFrame:
+    """Read a CSV using UTF-8 (with optional BOM) and strict Windows-1252 fallback."""
+    start_pos: int | None = None
+    if hasattr(source, "seek") and hasattr(source, "tell"):
+        try:
+            start_pos = source.tell()
+        except Exception:
+            start_pos = None
+
+    last_error: UnicodeDecodeError | None = None
+    for index, encoding in enumerate(CSV_ENCODINGS):
+        if index > 0 and start_pos is not None:
+            source.seek(start_pos)
+        try:
+            return pd.read_csv(source, nrows=nrows, encoding=encoding)
+        except UnicodeDecodeError as exc:
+            last_error = exc
+
+    raise PipelineValidationError(
+        "Could not decode CSV file as UTF-8 or Windows-1252. "
+        "Please resave the file as UTF-8 CSV and try again."
+    ) from last_error
+
+
 def _clean_column_name(name: Any) -> str:
     return str(name).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _deduplicate_texts(texts: list[str]) -> tuple[list[str], np.ndarray]:
+    """Return unique texts in first-seen order and row-to-unique indices."""
+    unique_texts: list[str] = []
+    text_to_idx: dict[str, int] = {}
+    row_to_unique = np.empty(len(texts), dtype=int)
+    for i, text in enumerate(texts):
+        idx = text_to_idx.get(text)
+        if idx is None:
+            idx = len(unique_texts)
+            text_to_idx[text] = idx
+            unique_texts.append(text)
+        row_to_unique[i] = idx
+    return unique_texts, row_to_unique
+
+
+def _normalize_identifier_series(series: pd.Series) -> pd.Series:
+    """Convert non-missing identifiers to stripped strings while preserving missing values."""
+    def _clean(value: Any) -> str | None:
+        if pd.isna(value):
+            return None
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        text = str(value).strip()
+        return text if text else None
+
+    return series.map(_clean)
 
 
 def normalize_column_names(df: pd.DataFrame) -> pd.DataFrame:
@@ -55,7 +133,7 @@ def normalize_column_names(df: pd.DataFrame) -> pd.DataFrame:
                 + ", ".join(unique_sources)
             )
         if len(unique_sources) == 1 and canonical not in out.columns:
-            out[canonical] = out[unique_sources[0]]
+            out = out.rename(columns={unique_sources[0]: canonical})
     return out
 
 
@@ -66,11 +144,18 @@ def load_application_csv(path: str | Path) -> pd.DataFrame:
         raise PipelineValidationError(f"CSV file does not exist: {csv_path}")
     if csv_path.suffix.lower() != ".csv":
         raise PipelineValidationError("application input must be a CSV file")
+    if csv_path.stat().st_size > MAX_UPLOAD_BYTES:
+        max_mb = MAX_UPLOAD_BYTES / (1024 * 1024)
+        raise PipelineValidationError(
+            f"CSV file exceeds the {max_mb:.0f} MB upload limit"
+        )
 
     try:
-        df = pd.read_csv(csv_path)
+        df = read_csv_with_encoding_fallback(csv_path, nrows=MAX_CSV_ROWS + 1)
     except pd.errors.EmptyDataError as exc:
         raise PipelineValidationError("CSV file is empty") from exc
+    except PipelineValidationError:
+        raise
     except Exception as exc:
         raise PipelineValidationError(f"could not read CSV file: {exc}") from exc
     return prepare_application_frame(df)
@@ -80,6 +165,10 @@ def prepare_application_frame(df: pd.DataFrame) -> pd.DataFrame:
     """Validate and normalize an application review frame."""
     if df is None or df.empty:
         raise PipelineValidationError("CSV contains no review rows")
+    if len(df) > MAX_CSV_ROWS:
+        raise PipelineValidationError(
+            f"CSV exceeds the {MAX_CSV_ROWS:,} row limit"
+        )
 
     out = normalize_column_names(df)
     if "text" not in out.columns:
@@ -91,6 +180,12 @@ def prepare_application_frame(df: pd.DataFrame) -> pd.DataFrame:
     out = out[out["text"] != ""].copy()
     if out.empty:
         raise PipelineValidationError("CSV contains no non-empty review text")
+
+    if "user_id" in out.columns:
+        out["user_id"] = _normalize_identifier_series(out["user_id"])
+
+    if "asin" in out.columns:
+        out["asin"] = _normalize_identifier_series(out["asin"])
 
     if "timestamp" in out.columns:
         out["timestamp"] = pd.to_datetime(out["timestamp"], errors="coerce", utc=True, format="mixed")
@@ -119,24 +214,35 @@ def classify_reviews(
         score_fn = score_fake_probabilities
 
     texts = df["text"].astype(str).tolist()
+    if not texts:
+        out = df.copy()
+        empty = np.zeros(0, dtype=float)
+        out["p_fake"] = empty
+        out["p_genuine"] = empty
+        out["predicted_label"] = np.where(empty >= threshold, "fake", "genuine")
+        out["classification_threshold"] = float(threshold)
+        return out
+
+    unique_texts, row_to_unique = _deduplicate_texts(texts)
     try:
-        raw_probabilities = score_fn(texts, model_id, batch_size)
+        raw_probabilities = score_fn(unique_texts, model_id, batch_size)
     except Exception as exc:
         raise PipelineInferenceError(
             f"review model inference failed: {exc}"
         ) from exc
     try:
-        probabilities = np.asarray(raw_probabilities, dtype=float)
+        unique_probabilities = np.asarray(raw_probabilities, dtype=float)
     except (TypeError, ValueError) as exc:
         raise PipelineValidationError("model probabilities must be numeric") from exc
-    if probabilities.ndim != 1 or len(probabilities) != len(df):
+    if unique_probabilities.ndim != 1 or len(unique_probabilities) != len(unique_texts):
         raise PipelineValidationError(
             "model returned an invalid probability array; expected one p_fake value per review"
         )
-    if not np.isfinite(probabilities).all():
+    if not np.isfinite(unique_probabilities).all():
         raise PipelineValidationError("model returned missing or non-finite fake probabilities")
 
-    probabilities = np.clip(probabilities, 0.0, 1.0)
+    unique_probabilities = np.clip(unique_probabilities, 0.0, 1.0)
+    probabilities = unique_probabilities[row_to_unique]
     out = df.copy()
     out["p_fake"] = probabilities
     out["p_genuine"] = 1.0 - probabilities
@@ -145,16 +251,28 @@ def classify_reviews(
     return out
 
 
+@lru_cache(maxsize=1)
+def _get_sentence_transformer(embedder: str):
+    """Lazily load and cache the sentence-embedding model."""
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(embedder)
+
+
 def build_application_user_embeddings(
     df: pd.DataFrame,
     embedder: str = "all-MiniLM-L6-v2",
 ) -> dict[str, np.ndarray]:
     """Build mean reviewer embeddings, matching the existing graph script behavior."""
-    from sentence_transformers import SentenceTransformer
+    texts = df["text"].astype(str).tolist()
+    if not texts:
+        return {}
 
-    model = SentenceTransformer(embedder)
+    unique_texts, row_to_unique = _deduplicate_texts(texts)
+
+    model = _get_sentence_transformer(embedder)
     embeddings = model.encode(
-        df["text"].astype(str).tolist(),
+        unique_texts,
         batch_size=128,
         show_progress_bar=False,
     )
@@ -163,12 +281,12 @@ def build_application_user_embeddings(
         "index": np.arange(len(df)),
     })
     vectors = np.asarray(embeddings)
-    if vectors.ndim != 2 or vectors.shape[0] != len(df):
+    if vectors.ndim != 2 or vectors.shape[0] != len(unique_texts):
         raise PipelineInferenceError(
             "sentence embedder returned an invalid embedding array"
         )
     return {
-        str(user_id): vectors[indexes["index"].to_numpy()].mean(axis=0)
+        str(user_id): vectors[row_to_unique[indexes["index"].to_numpy()]].mean(axis=0)
         for user_id, indexes in frame.groupby("user_id")
     }
 
@@ -210,9 +328,11 @@ def detect_reviewer_groups(
             "reason": "missing product IDs",
             "groups": [],
         }
-    graph_df["timestamp"] = pd.to_datetime(
-        graph_df["timestamp"], errors="coerce", utc=True, format="mixed"
-    )
+    ts_dtype = graph_df["timestamp"].dtype
+    if not (isinstance(ts_dtype, pd.DatetimeTZDtype) and str(ts_dtype.tz) == "UTC"):
+        graph_df["timestamp"] = pd.to_datetime(
+            graph_df["timestamp"], errors="coerce", utc=True, format="mixed"
+        )
     if graph_df["timestamp"].notna().sum() == 0:
         return {
             "available": False,
@@ -235,6 +355,17 @@ def detect_reviewer_groups(
             "groups": [],
         }
 
+    unique_reviewers = int(graph_df["user_id"].nunique())
+    if unique_reviewers > MAX_GRAPH_USERS:
+        return {
+            "available": False,
+            "reason": (
+                f"unique reviewer count ({unique_reviewers:,}) exceeds limit of "
+                f"{MAX_GRAPH_USERS:,}"
+            ),
+            "groups": [],
+        }
+
     user_embeddings = None
     embedding_status = "not_requested"
     embedding_warning = None
@@ -250,12 +381,22 @@ def detect_reviewer_groups(
             embedding_status = "unavailable"
             embedding_warning = f"sentence embeddings unavailable; behavior-only graph used: {exc}"
 
-    graph = gr.build_reviewer_graph(
-        graph_df,
-        user_embeddings=user_embeddings,
-        weights=gr.EdgeWeights(),
-        edge_threshold=edge_threshold,
-    )
+    try:
+        graph = gr.build_reviewer_graph(
+            graph_df,
+            user_embeddings=user_embeddings,
+            weights=gr.EdgeWeights(),
+            edge_threshold=edge_threshold,
+            max_users=MAX_GRAPH_USERS,
+            max_candidate_pairs=MAX_GRAPH_CANDIDATE_PAIRS,
+            max_edges=MAX_GRAPH_EDGES,
+        )
+    except gr.GraphLimitError as exc:
+        return {
+            "available": False,
+            "reason": str(exc),
+            "groups": [],
+        }
     communities = gr.detect_communities(graph, seed=seed)
     user_products = graph_df.groupby("user_id")["asin"].apply(set).to_dict()
     clusters = gr.score_clusters(
@@ -269,16 +410,22 @@ def detect_reviewer_groups(
         nlp_weight=nlp_weight,
     )
 
+    user_review_counts = {
+        str(user_id): int(count)
+        for user_id, count in graph_df["user_id"].astype(str).value_counts().items()
+    }
     groups = []
     for cluster in clusters:
-        member_ids = set(cluster.users)
-        member_reviews = graph_df[graph_df["user_id"].isin(member_ids)]
+        review_count = sum(
+            user_review_counts.get(str(user_id), 0)
+            for user_id in cluster.users
+        )
         groups.append({
             "cluster_id": int(cluster.cluster_id),
             "reviewers": cluster.users,
             "reviewer_count": len(cluster.users),
             "product_count": int(cluster.products),
-            "review_count": int(len(member_reviews)),
+            "review_count": int(review_count),
             "suspicion": float(cluster.suspicion),
             "graph_suspicion": float(cluster.graph_suspicion),
             "mean_fake_probability": cluster.mean_fake_probability,
@@ -358,6 +505,9 @@ def analyze_application_csv(
     fake_count = int(scored["predicted_label"].eq("fake").sum())
     genuine_count = int(scored["predicted_label"].eq("genuine").sum())
     total = int(len(scored))
+    prediction_columns = [
+        column for column in SAFE_PREDICTION_COLUMNS if column in scored.columns
+    ]
     return {
         "product_id": None if product_id is None else str(product_id),
         "summary": {
@@ -366,7 +516,7 @@ def analyze_application_csv(
             "predicted_genuine_count": genuine_count,
             "fake_review_percentage": 100.0 * fake_count / total if total else 0.0,
         },
-        "individual_predictions": scored.to_dict(orient="records"),
+        "individual_predictions": scored[prediction_columns].to_dict(orient="records"),
         "group_detection": groups,
         "suspicious_reviewer_groups": groups["groups"],
     }

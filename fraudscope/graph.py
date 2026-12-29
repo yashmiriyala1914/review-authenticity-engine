@@ -21,6 +21,10 @@ import pandas as pd
 DAY_SECONDS = 86_400.0
 
 
+class GraphLimitError(ValueError):
+    """Raised when graph construction exceeds a configured resource limit."""
+
+
 @dataclass(frozen=True)
 class EdgeWeights:
     timing: float = 0.4
@@ -54,6 +58,21 @@ class Cluster:
     nlp_contribution: float = 0.0
 
 
+def _clean_identifiers(df: pd.DataFrame, columns: tuple[str, ...]) -> pd.DataFrame:
+    """Drop rows with missing/blank identifiers and normalize valid ones to stripped strings."""
+    out = df.copy()
+    for col in columns:
+        out = out[out[col].notna()]
+        if out.empty:
+            return out
+        cleaned = out[col].map(
+            lambda v: str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
+        )
+        out = out[cleaned != ""].copy()
+        out[col] = cleaned[cleaned != ""]
+    return out
+
+
 def reviewer_fake_probabilities(
     df: pd.DataFrame,
     probability_column: str = "p_fake",
@@ -66,7 +85,9 @@ def reviewer_fake_probabilities(
     missing = required - set(df.columns)
     if missing:
         raise ValueError(f"missing columns: {sorted(missing)}")
-    data = df[["user_id", probability_column]].copy()
+    data = _clean_identifiers(df[["user_id", probability_column]], ("user_id",))
+    if data.empty:
+        return {}, {}
     data[probability_column] = pd.to_numeric(data[probability_column], errors="coerce")
     data = data[np.isfinite(data[probability_column])]
     if data.empty:
@@ -91,6 +112,9 @@ def build_reviewer_graph(
     weights: EdgeWeights = EdgeWeights(),
     edge_threshold: float = 0.15,
     max_product_reviewers: int = 60,
+    max_users: int | None = None,
+    max_candidate_pairs: int | None = None,
+    max_edges: int | None = None,
 ) -> nx.Graph:
     """Link reviewers who reviewed the same product.
 
@@ -108,9 +132,15 @@ def build_reviewer_graph(
     if missing:
         raise ValueError(f"missing columns: {sorted(missing)}")
 
-    data = df[["user_id", "asin", "timestamp"]].copy()
+    data = _clean_identifiers(df[["user_id", "asin", "timestamp"]], ("user_id", "asin"))
+    if data.empty:
+        return nx.Graph()
     data["t"] = _seconds(data["timestamp"])
     user_products: dict[str, set] = data.groupby("user_id")["asin"].apply(set).to_dict()
+    if max_users is not None and len(user_products) > max_users:
+        raise GraphLimitError(
+            f"unique reviewer count ({len(user_products):,}) exceeds limit of {max_users:,}"
+        )
     times: dict[tuple, np.ndarray] = {
         key: np.sort(group.to_numpy()) for key, group in data.groupby(["user_id", "asin"])["t"]
     }
@@ -127,7 +157,13 @@ def build_reviewer_graph(
         uniq = sorted(set(reviewers))
         if len(uniq) < 2 or len(uniq) > max_product_reviewers:
             continue
-        pairs.update(itertools.combinations(uniq, 2))
+        for pair in itertools.combinations(uniq, 2):
+            if pair not in pairs:
+                if max_candidate_pairs is not None and len(pairs) >= max_candidate_pairs:
+                    raise GraphLimitError(
+                        f"candidate reviewer pair count exceeds limit of {max_candidate_pairs:,}"
+                    )
+                pairs.add(pair)
 
     graph = nx.Graph()
     for u, v in pairs:
@@ -139,6 +175,10 @@ def build_reviewer_graph(
         text = float(norm_emb[u] @ norm_emb[v]) if u in norm_emb and v in norm_emb else 0.0
         weight = weights.timing * timing + weights.text * text + weights.overlap * overlap
         if weight > edge_threshold:
+            if max_edges is not None and graph.number_of_edges() >= max_edges:
+                raise GraphLimitError(
+                    f"graph edge count exceeds limit of {max_edges:,}"
+                )
             graph.add_edge(
                 u, v, weight=float(weight), timing=float(timing), text=float(text),
                 overlap=float(overlap), shared=len(shared),
@@ -259,7 +299,9 @@ def coreview_window_baseline(df: pd.DataFrame, window_hours: float = 48.0, min_g
 
     Returns connected components with at least `min_group` reviewers.
     """
-    data = df[["user_id", "asin", "timestamp"]].copy()
+    data = _clean_identifiers(df[["user_id", "asin", "timestamp"]], ("user_id", "asin"))
+    if data.empty:
+        return []
     data["t"] = _seconds(data["timestamp"])
     window = window_hours * 3600.0
     graph = nx.Graph()

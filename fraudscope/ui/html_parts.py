@@ -55,3 +55,9 @@ def legend(items: dict[str, str]) -> str:
         for k, c in items.items()
     )
     return f'<div class="legend">{dots}</div>'
+
+
+def pluralize(count: int, singular: str, plural: str | None = None) -> str:
+    """Format a count with the correct singular or plural noun."""
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{count:,} {word}"

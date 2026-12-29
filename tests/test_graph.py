@@ -1,8 +1,8 @@
 import math
 
+import networkx as nx
 import numpy as np
 import pandas as pd
-import networkx as nx
 import pytest
 
 from fraudscope import graph as gr
@@ -208,3 +208,72 @@ def test_labels_and_tiers_do_not_affect_score_clusters():
         user_fake_probabilities=probs, nlp_weight=0.3,
     )[0]
     assert changed.suspicion == baseline.suspicion
+
+
+def test_direct_graph_calls_exclude_missing_and_whitespace_identifiers():
+    probs_df = pd.DataFrame({
+        "user_id": ["  u1  ", None, float("nan"), "   ", 102],
+        "p_fake": [0.9, 0.8, 0.7, 0.6, 0.4],
+    })
+    means, shares = gr.reviewer_fake_probabilities(probs_df)
+    assert means == {"u1": pytest.approx(0.9), "102": pytest.approx(0.4)}
+    assert shares == {"u1": pytest.approx(1.0), "102": pytest.approx(0.0)}
+    assert "nan" not in means and "None" not in means
+
+    t0 = pd.Timestamp("2024-01-01T00:00:00Z")
+    reviews_df = pd.DataFrame({
+        "user_id": ["  u1 ", " u2  ", None, "   ", "u3", "u4"],
+        "asin": [" P1 ", "P1", "P1", "P1", None, "   "],
+        "timestamp": [t0, t0 + pd.Timedelta(hours=1), t0, t0, t0, t0],
+    })
+    graph = gr.build_reviewer_graph(reviews_df)
+    assert set(graph.nodes()) == {"u1", "u2"}
+    assert graph.has_edge("u1", "u2")
+
+    bursts = gr.coreview_window_baseline(reviews_df, window_hours=48, min_group=2)
+    assert bursts == [{"u1", "u2"}]
+
+
+def _ring_reviews_df(n_users: int = 4) -> pd.DataFrame:
+    t0 = pd.Timestamp("2024-01-01T00:00:00Z")
+    return pd.DataFrame({
+        "user_id": [f"u{i}" for i in range(n_users)],
+        "asin": ["P1"] * n_users,
+        "timestamp": [t0 + pd.Timedelta(minutes=i) for i in range(n_users)],
+    })
+
+
+def test_build_reviewer_graph_max_users_boundary():
+    df = _ring_reviews_df(4)
+    unbounded = gr.build_reviewer_graph(df)
+    at_limit = gr.build_reviewer_graph(df, max_users=4)
+    assert set(at_limit.nodes()) == set(unbounded.nodes())
+    assert set(at_limit.edges()) == set(unbounded.edges())
+
+    with pytest.raises(gr.GraphLimitError, match="unique reviewer count"):
+        gr.build_reviewer_graph(df, max_users=3)
+
+
+def test_build_reviewer_graph_max_candidate_pairs_boundary():
+    # 4 reviewers on one product produce C(4, 2) = 6 candidate pairs.
+    df = _ring_reviews_df(4)
+    unbounded = gr.build_reviewer_graph(df)
+    at_limit = gr.build_reviewer_graph(df, max_candidate_pairs=6)
+    assert set(at_limit.edges()) == set(unbounded.edges())
+
+    with pytest.raises(gr.GraphLimitError, match="candidate reviewer pair count"):
+        gr.build_reviewer_graph(df, max_candidate_pairs=5)
+
+
+def test_build_reviewer_graph_max_edges_boundary():
+    # 4 reviewers on one product produce 6 edges above threshold=0.15.
+    df = _ring_reviews_df(4)
+    unbounded = gr.build_reviewer_graph(df)
+    assert unbounded.number_of_edges() == 6
+
+    at_limit = gr.build_reviewer_graph(df, max_edges=6)
+    assert at_limit.number_of_edges() == 6
+    assert set(at_limit.edges()) == set(unbounded.edges())
+
+    with pytest.raises(gr.GraphLimitError, match="graph edge count"):
+        gr.build_reviewer_graph(df, max_edges=5)

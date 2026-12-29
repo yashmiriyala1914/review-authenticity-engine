@@ -54,7 +54,11 @@ def test_hosted_model_loading(monkeypatch):
     assert tokenizer.model_id == HF_MODEL_ID
     assert model.model_id == HF_MODEL_ID
     assert model.eval_calls == 1
-    assert ("tokenizer", HF_MODEL_ID, {"revision": "main"}) in calls
+    assert (
+        "tokenizer",
+        HF_MODEL_ID,
+        {"revision": "1614ca4cae7b5d1ccda94fba96237b4bed1f4ed7"},
+    ) in calls
 
 
 def test_local_fallback_after_hosted_loading_failure(monkeypatch):
@@ -172,7 +176,13 @@ def test_shared_runtime_reuses_same_instance(monkeypatch):
     first = get_model_runtime("mock/model")
     second = get_model_runtime("mock/model")
     assert first is second
-    assert calls == [("bundle", "mock/model", "main")]
+    assert calls == [
+        (
+            "bundle",
+            "mock/model",
+            "1614ca4cae7b5d1ccda94fba96237b4bed1f4ed7",
+        )
+    ]
 
 
 def test_same_calibrated_prediction_across_runtime_consumers(monkeypatch):

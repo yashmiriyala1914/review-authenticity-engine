@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 
-from ..config import HF_MODEL_REVISION, MODEL_ID
+from ..config import HF_MODEL_REVISION, MAX_CSV_ROWS, MAX_UPLOAD_BYTES, MODEL_ID
 from ..pipeline import (
     PipelineInferenceError,
     PipelineValidationError,
     analyze_application_csv,
     prepare_application_frame,
+    read_csv_with_encoding_fallback,
 )
+from .html_parts import pluralize
 from .model_runtime import get_model_runtime
 
 SUPPORTED_COLUMNS = {
@@ -23,6 +26,7 @@ SUPPORTED_COLUMNS = {
     "Timestamp": ("timestamp", "review_date", "date"),
     "Rating": ("rating", "stars", "score"),
 }
+MAX_GROUP_EXPANDERS = 50
 
 
 def available_product_ids(frame: pd.DataFrame) -> list[str]:
@@ -31,6 +35,29 @@ def available_product_ids(frame: pd.DataFrame) -> list[str]:
         return []
     values = frame["asin"].dropna().astype(str).str.strip()
     return sorted({value for value in values if value})
+
+
+def analysis_settings_snapshot(
+    product_id: str | None,
+    threshold: float,
+    nlp_weight: float,
+    use_embeddings: bool,
+) -> dict[str, Any]:
+    """Return a comparable snapshot of the Product Analysis settings."""
+    return {
+        "product_id": product_id,
+        "threshold": float(threshold),
+        "nlp_weight": float(nlp_weight),
+        "use_embeddings": bool(use_embeddings),
+    }
+
+
+def results_are_stale(
+    saved_settings: dict[str, Any] | None,
+    current_settings: dict[str, Any],
+) -> bool:
+    """Return True when current settings differ from the last completed run."""
+    return isinstance(saved_settings, dict) and saved_settings != current_settings
 
 
 def individual_results_frame(predictions: list[dict[str, Any]]) -> pd.DataFrame:
@@ -92,6 +119,55 @@ def group_results_frame(group_detection: dict[str, Any]) -> pd.DataFrame:
     return frame
 
 
+def individual_csv_bytes(individual: pd.DataFrame) -> bytes:
+    """Serialize filtered individual predictions to UTF-8 CSV, skipping empty frames."""
+    if individual.empty:
+        return b""
+    return individual.to_csv(index=False).encode("utf-8")
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def group_csv_bytes(groups: pd.DataFrame) -> bytes:
+    """Serialize suspicious reviewer groups to UTF-8 CSV, cached per group table."""
+    if groups.empty:
+        return b""
+    return groups.to_csv(index=False).encode("utf-8")
+
+
+def read_uploaded_csv(uploaded: Any) -> pd.DataFrame:
+    """Read an uploaded CSV while enforcing file-size and row-count limits."""
+    size = getattr(uploaded, "size", None)
+    if size is not None and size > MAX_UPLOAD_BYTES:
+        max_mb = MAX_UPLOAD_BYTES / (1024 * 1024)
+        raise PipelineValidationError(
+            f"Uploaded CSV exceeds the {max_mb:.0f} MB limit."
+        )
+
+    raw = read_csv_with_encoding_fallback(uploaded, nrows=MAX_CSV_ROWS + 1)
+    if len(raw) > MAX_CSV_ROWS:
+        raise PipelineValidationError(
+            f"Uploaded CSV exceeds the {MAX_CSV_ROWS:,} row limit."
+        )
+    return raw
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def prepare_uploaded_csv(raw_bytes: bytes) -> pd.DataFrame:
+    """Parse, validate, and normalize uploaded CSV bytes, cached by content."""
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        max_mb = MAX_UPLOAD_BYTES / (1024 * 1024)
+        raise PipelineValidationError(
+            f"Uploaded CSV exceeds the {max_mb:.0f} MB limit."
+        )
+
+    raw = read_csv_with_encoding_fallback(io.BytesIO(raw_bytes), nrows=MAX_CSV_ROWS + 1)
+    if len(raw) > MAX_CSV_ROWS:
+        raise PipelineValidationError(
+            f"Uploaded CSV exceeds the {MAX_CSV_ROWS:,} row limit."
+        )
+    return prepare_application_frame(raw)
+
+
 def render() -> None:
     st.subheader("Analyze a product CSV", anchor=False)
     st.caption(
@@ -101,9 +177,15 @@ def render() -> None:
     uploaded = st.file_uploader(
         "Upload review CSV",
         type=["csv"],
-        help="The CSV must contain review text; reviewer, product, and timestamp columns enable graph analysis.",
+        help=(
+            f"Max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB and {MAX_CSV_ROWS:,} rows. "
+            "Must contain review text; reviewer, product, and timestamp columns enable graph analysis."
+        ),
     )
     if uploaded is None:
+        st.session_state.pop("product_upload_key", None)
+        st.session_state.pop("product_analysis_result", None)
+        st.session_state.pop("product_analysis_settings", None)
         st.info("Upload a CSV to begin product analysis.")
         return
 
@@ -111,20 +193,24 @@ def render() -> None:
     if st.session_state.get("product_upload_key") != upload_key:
         st.session_state["product_upload_key"] = upload_key
         st.session_state.pop("product_analysis_result", None)
+        st.session_state.pop("product_analysis_settings", None)
+
+    size = getattr(uploaded, "size", None)
+    if size is not None and size > MAX_UPLOAD_BYTES:
+        max_mb = MAX_UPLOAD_BYTES / (1024 * 1024)
+        st.error(f"Uploaded CSV exceeds the {max_mb:.0f} MB limit.")
+        return
 
     try:
-        raw = pd.read_csv(uploaded)
+        prepared = prepare_uploaded_csv(uploaded.getvalue())
     except pd.errors.EmptyDataError:
         st.error("The uploaded CSV is empty.")
         return
-    except Exception as exc:
-        st.error(f"Could not read the uploaded CSV: {exc}")
-        return
-
-    try:
-        prepared = prepare_application_frame(raw)
     except PipelineValidationError as exc:
         st.error(str(exc))
+        return
+    except Exception as exc:
+        st.error(f"Could not read the uploaded CSV: {exc}")
         return
 
     with st.expander("Supported columns and aliases", expanded=False):
@@ -133,7 +219,7 @@ def render() -> None:
         st.caption("Column names are case-insensitive and accept spaces or hyphens.")
 
     st.markdown("#### Uploaded review preview")
-    st.dataframe(prepared.head(20), use_container_width=True, height=280)
+    st.dataframe(prepared.head(20), width="stretch", height=280)
 
     product_ids = available_product_ids(prepared)
     options = ["All products", *product_ids]
@@ -147,7 +233,7 @@ def render() -> None:
     if selected_product is not None:
         st.caption(f"Selected product: `{selected_product}`")
     elif product_ids:
-        st.caption(f"Analyzing {len(product_ids)} detected product ID(s).")
+        st.caption(f"Analyzing {pluralize(len(product_ids), 'detected product ID')}.")
     else:
         st.caption("No product ID column was detected; individual review analysis can still run.")
 
@@ -172,6 +258,12 @@ def render() -> None:
         value=False,
         help="Uses all-MiniLM-L6-v2 when available; graph analysis falls back to behavior only on failure.",
     )
+    current_settings = analysis_settings_snapshot(
+        product_id=selected_product,
+        threshold=threshold,
+        nlp_weight=nlp_weight,
+        use_embeddings=use_embeddings,
+    )
 
     if st.button("Run product analysis", type="primary"):
         with st.spinner("Scoring individual reviews and detecting reviewer groups"):
@@ -194,11 +286,14 @@ def render() -> None:
                     score_fn=runtime_score_fn,
                 )
                 st.session_state["product_analysis_result"] = result
+                st.session_state["product_analysis_settings"] = current_settings
             except (PipelineValidationError, PipelineInferenceError) as exc:
                 st.session_state.pop("product_analysis_result", None)
+                st.session_state.pop("product_analysis_settings", None)
                 st.error(str(exc))
             except Exception as exc:
                 st.session_state.pop("product_analysis_result", None)
+                st.session_state.pop("product_analysis_settings", None)
                 st.error(f"Analysis could not be completed: {exc}")
 
     result = st.session_state.get("product_analysis_result")
@@ -206,6 +301,22 @@ def render() -> None:
         return
 
     st.divider()
+    if results_are_stale(st.session_state.get("product_analysis_settings"), current_settings):
+        st.warning(
+            "Your analysis settings have changed. The displayed results are from the previous run. "
+            "Run analysis again to update them."
+        )
+    st.markdown(
+        '<div class="finding"><strong>How to read these results.</strong> '
+        "DistilBERT evaluates each review individually and outputs a fake probability; the classification "
+        "threshold converts that probability into a predicted label. "
+        "Graph analysis independently examines reviewer relationships (timing proximity and shared-product "
+        "overlap) to flag suspicious coordination patterns (not confirmed fraud), so a review predicted as "
+        "genuine by NLP can still belong to a suspicious reviewer group. "
+        "Optional MiniLM embeddings contribute to graph edge similarity only and do not change individual "
+        "DistilBERT predictions.</div>",
+        unsafe_allow_html=True,
+    )
     st.markdown("### Individual review results")
     summary = result["summary"]
     metric_columns = st.columns(4)
@@ -240,9 +351,10 @@ def render() -> None:
     else:
         st.dataframe(
             individual,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             column_config={
+                "text": st.column_config.TextColumn("Review text", width="large"),
                 "p_fake": st.column_config.ProgressColumn(
                     "Fake probability",
                     format="percent",
@@ -255,12 +367,21 @@ def render() -> None:
                     min_value=0.0,
                     max_value=1.0,
                 ),
+                "predicted_label": st.column_config.TextColumn("Predicted label"),
+                "classification_threshold": st.column_config.NumberColumn(
+                    "Classification threshold",
+                    format="%.2f",
+                ),
+                "user_id": st.column_config.TextColumn("Reviewer ID"),
+                "asin": st.column_config.TextColumn("Product ID"),
+                "timestamp": st.column_config.TextColumn("Timestamp"),
+                "rating": st.column_config.NumberColumn("Rating", format="%.0f", width="small"),
             },
         )
 
     st.download_button(
         "Download individual predictions CSV",
-        data=individual.to_csv(index=False).encode("utf-8"),
+        data=individual_csv_bytes(individual),
         file_name="individual_review_predictions.csv",
         mime="text/csv",
         disabled=individual.empty,
@@ -277,7 +398,7 @@ def render() -> None:
     else:
         graph = group_detection["graph"]
         st.success(
-            f"{len(group_detection['groups'])} suspicious group(s) identified "
+            f"{pluralize(len(group_detection['groups']), 'suspicious group')} identified "
             "(not confirmed fraud)."
         )
 
@@ -301,9 +422,16 @@ def render() -> None:
         else:
             st.dataframe(
                 groups,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 column_config={
+                    "cluster_id": st.column_config.NumberColumn("Cluster ID", format="%d"),
+                    "reviewers": st.column_config.TextColumn("Reviewers"),
+                    "reviewer_count": st.column_config.NumberColumn("Reviewer count", format="%d"),
+                    "review_count": st.column_config.NumberColumn("Review count", format="%d"),
+                    "shared_product_count": st.column_config.NumberColumn("Shared products", format="%d"),
+                    "suspicion": st.column_config.NumberColumn("Suspicion score", format="%.4f"),
+                    "graph_suspicion": st.column_config.NumberColumn("Graph suspicion", format="%.4f"),
                     "mean_fake_probability": st.column_config.ProgressColumn(
                         "Mean fake probability",
                         format="percent",
@@ -316,17 +444,16 @@ def render() -> None:
                         min_value=0.0,
                         max_value=1.0,
                     ),
-                    "suspicion": st.column_config.NumberColumn(format="%.4f"),
-                    "graph_suspicion": st.column_config.NumberColumn(format="%.4f"),
-                    "nlp_contribution": st.column_config.NumberColumn(format="%.4f"),
+                    "nlp_contribution": st.column_config.NumberColumn("NLP contribution", format="%.4f"),
                 },
             )
 
-            for group in group_detection["groups"]:
+            all_groups = group_detection["groups"]
+            for group in all_groups[:MAX_GROUP_EXPANDERS]:
                 with st.expander(
                     f"Group {group['cluster_id']} — "
-                    f"{group['reviewer_count']} reviewers, "
-                    f"{group['product_count']} shared products"
+                    f"{pluralize(group['reviewer_count'], 'reviewer')}, "
+                    f"{pluralize(group['product_count'], 'shared product')}"
                 ):
                     st.write(
                         "Reviewers: "
@@ -337,9 +464,15 @@ def render() -> None:
                         "It does not confirm fraud."
                     )
 
+            if len(all_groups) > MAX_GROUP_EXPANDERS:
+                st.caption(
+                    f"Showing details for the first {MAX_GROUP_EXPANDERS} highest-suspicion "
+                    f"groups (of {len(all_groups)}). The table and CSV download contain the full list."
+                )
+
             st.download_button(
                 "Download suspicious reviewer groups CSV",
-                data=groups.to_csv(index=False).encode("utf-8"),
+                data=group_csv_bytes(groups),
                 file_name="suspicious_reviewer_groups.csv",
                 mime="text/csv",
                 disabled=groups.empty,

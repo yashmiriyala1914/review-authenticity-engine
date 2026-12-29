@@ -1,4 +1,4 @@
-from fraudscope.ui.html_parts import stat_tiles, token_highlight
+from fraudscope.ui.html_parts import pluralize, stat_tiles, token_highlight
 
 
 def test_token_highlight_escapes_and_keeps_spacing():
@@ -16,3 +16,11 @@ def test_token_highlight_strongest_token_gets_full_alpha():
 def test_stat_tiles_escape():
     out = stat_tiles([{"label": "<x>", "value": 3, "note": "n", "color": "#000"}])
     assert "&lt;x&gt;" in out and "border-top-color:#000" in out
+
+
+def test_pluralize_singular_and_plural():
+    assert pluralize(0, "shared product") == "0 shared products"
+    assert pluralize(1, "shared product") == "1 shared product"
+    assert pluralize(2, "shared product") == "2 shared products"
+    assert pluralize(1, "cluster") == "1 cluster"
+    assert pluralize(14, "review") == "14 reviews"

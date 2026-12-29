@@ -7,3 +7,13 @@ results/demo/
 .pytest_cache/
 .ruff_cache/
 .claude/
+
+# Local secrets and temporary deployment files
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+tmp/
+*.tmp
+*.pem
+*.key

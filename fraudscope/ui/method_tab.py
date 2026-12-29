@@ -280,9 +280,23 @@ def render() -> None:
         "classifier misses? The project has two parts: a DistilBERT classifier that scores single reviews, "
         "and a reviewer graph that looks for groups of accounts acting together."
     )
+    st.markdown(
+        '<div class="finding"><strong>Current deployed model (v2) vs. historical v1 audit.</strong> '
+        "The live tabs (Score a review, Product analysis, and Live Analysis in Coordinated clusters) use the "
+        "calibrated <code>distilbert-base-uncased</code> v2 model "
+        "(<code>yaswanthmiriyala/review-authenticity-engine-v2</code>, max length 256, validation temperature "
+        "scaling), trained on length-matched Salminen et al. and Ott et al. splits. "
+        "Behavioral graph suspicion scores account coordination independently of individual text verdicts; "
+        "optional MiniLM reviewer text embeddings contribute only to graph edge weights and do not change "
+        "individual DistilBERT predictions. "
+        "The audit charts and tables below preserve <strong>historical v1</strong> evaluation outputs from "
+        "<code>results/</code> and <code>detected_rings.json</code> and were <strong>not</strong> measured "
+        "using the v2 model.</div>",
+        unsafe_allow_html=True,
+    )
     st.markdown(PIPELINE_HTML, unsafe_allow_html=True)
 
-    st.subheader("Key findings from the audit", anchor=False)
+    st.subheader("Key findings from the historical v1 audit", anchor=False)
     st.markdown(_findings(), unsafe_allow_html=True)
     st.markdown(
         '<div class="finding"><strong>Reading the numbers.</strong> The reported near-perfect recall comes from '
@@ -291,13 +305,13 @@ def render() -> None:
         unsafe_allow_html=True,
     )
 
-    st.subheader("What the training run reported", anchor=False)
+    st.subheader("What the historical v1 training run reported", anchor=False)
     _note(
         "Held-out synthetic test set, split so that no review text appears in both train and test. "
         "These figures come from the training notebook, whose saved outputs were cleared, so they "
         "cannot be checked from the repository alone."
     )
-    st.dataframe(REPORTED_TEXT, hide_index=True, use_container_width=False)
+    st.dataframe(REPORTED_TEXT, hide_index=True, width="content")
 
     st.subheader("Audit: are those numbers measuring deception?", anchor=False)
     rows = _audit_rows()
@@ -316,7 +330,7 @@ def render() -> None:
         st.caption("Words per review by label. Hover a box for quartiles.")
         st.altair_chart(_length_chart(reviews), use_container_width=True)
         with st.expander("Per-label statistics"):
-            st.dataframe(view, hide_index=True, use_container_width=True)
+            st.dataframe(view, hide_index=True, width="stretch")
         tier3 = next((r for r in rows if r["tier"] == 3), None)
         genuine = next((r for r in rows if r["tier"] == 0), None)
         if tier3 and genuine:
@@ -354,7 +368,7 @@ def render() -> None:
             auc_rows.append({"model": "DistilBERT (this project)", "auc": ev_overall["roc_auc"], "kind": "Text model"})
         st.altair_chart(_auc_chart(auc_rows), use_container_width=True)
         with st.expander("All metrics"):
-            st.dataframe(pd.DataFrame(table), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
         surface = base["models"].get("surface_only")
         if surface:
             _note(
@@ -393,7 +407,7 @@ def render() -> None:
             })
         st.altair_chart(_robustness_chart(pd.DataFrame(long_rows)), use_container_width=True)
         with st.expander("Table, including false-positive rates on genuine reviews"):
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
     external = [(n, _load(f"text_eval_{n}.json")) for n in ("ott", "salminen")]
     external = [(n, r) for n, r in external if r]
@@ -415,7 +429,7 @@ def render() -> None:
             {"Method": "Rule: same product within 48 hours", **{k: _pct(graph_eval["baseline_48h_window"][k]) for k in ("precision", "recall", "f1")}},
             {"Method": "FRAUDAR dense blocks", **{k: _pct(graph_eval["baseline_fraudar"][k]) for k in ("precision", "recall", "f1")}},
         ]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     else:
         st.markdown(
             "The training run reported 132 small clusters with more than half planted reviewers, recovering "

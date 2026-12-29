@@ -151,8 +151,10 @@ def render() -> None:
         if not text:
             st.markdown(
                 '<div class="panel intro"><div class="verdict-label">How it works</div>'
-                "<p>DistilBERT, fine-tuned on Amazon Electronics reviews with planted synthetic fakes, returns the "
-                "probability that a review is synthetic.</p>"
+                "<p>Scores a single review using the calibrated DistilBERT v2 classifier "
+                "(<code>distilbert-base-uncased</code>, max length 256, temperature scaling), fine-tuned on "
+                "length-matched Salminen et al. and Ott et al. review datasets. It returns an individual "
+                "review-level fake probability with no cross-reviewer or graph context.</p>"
                 f"<p>Scores between {UNCERTAIN_LOW:.0%} and {UNCERTAIN_HIGH:.0%} count as uncertain and would go to "
                 "a person. After scoring, the stress test shows how small edits move the score.</p></div>",
                 unsafe_allow_html=True,
@@ -174,8 +176,9 @@ def render() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            '<p class="note" style="margin-top:0.8rem">Trained on synthetic fakes only. Not validated on fakes '
-            "written by people or modern language models. See Method and results.</p>",
+            '<p class="note" style="margin-top:0.8rem">Individual review-level prediction from the calibrated '
+            "DistilBERT v2 model (length-matched Salminen et al. and Ott et al. training data). "
+            "Independent of reviewer graph suspicion and optional text embeddings. See Method and results.</p>",
             unsafe_allow_html=True,
         )
 

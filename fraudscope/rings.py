@@ -74,7 +74,7 @@ def summarize_ring(ring: dict) -> dict:
     fake_ratio = float(ring.get("fake_ratio", 0.0))
     probabilities = [
         float(r["p_fake"]) for r in reviews
-        if isinstance(r.get("p_fake"), (int, float))
+        if isinstance(r.get("p_fake"), int | float)
     ]
     return {
         "cluster_id": ring.get("cluster_id"),

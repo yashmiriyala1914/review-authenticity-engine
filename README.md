@@ -1,152 +1,214 @@
 # Review Authenticity Engine
 
-Detects fake product reviews two ways: a text classifier that scores single reviews, and a reviewer
-graph that looks for groups of accounts acting together.
+Detects potentially deceptive product reviews using two independent layers: a calibrated DistilBERT v2 text classifier for **individual reviews** and a behavioral reviewer graph for **coordinated reviewer groups**.
 
-**Live demo:** https://review-trust-engine.streamlit.app/
+> **Important:** Suspicious groups are statistical coordination candidates, **not confirmed fraud**. This project operates strictly on user-provided authorized CSVs and research datasets—it **does not scrape Amazon, Flipkart, or other websites**.
 
-The demo runs on Streamlit's free tier. If it shows a sleeping page, click the wake-up button and
-allow about 30 seconds; the first scored review also takes a few seconds while the model downloads.
+---
 
-## The question
+## Key Features
 
-Do behaviour signals (who reviews what, and when) catch coordinated fake reviews that a text
-classifier misses? A single review from a coordinated group can look fine on its own; the pattern
-only shows up across the group. Network signals are also harder to fake than text, which matters
-now that language models write fluent reviews and people spot machine-written reviews at roughly
-chance level.
+- **Individual fake-review prediction (`Score a review`):** Scores a single review with calibrated DistilBERT v2 (`max_length=256`, temperature scaling), displays a three-band verdict (`<= 35%` genuine, `35–65%` uncertain, `>= 65%` likely synthetic), computes optional SHAP word attributions, and stress-tests predictions against 6 meaning-preserving edits.
+- **Product-level CSV analysis (`Product analysis`):** Upload an authorized CSV (up to 5 MB / 2,000 rows), filter by product or analyze all products, configure threshold / NLP weight / optional embeddings, inspect stale-settings warnings, search predictions, and download filtered individual CSVs and full group CSVs.
+- **Behavioral graph-based reviewer-group detection:** Links reviewers who review the same products using timing proximity (`exp(-gap / 1 day)`), Jaccard product overlap, and optional `all-MiniLM-L6-v2` mean text-embedding cosine similarity; runs Louvain community detection and ranks clusters by `density * mean_weight + nlp_weight * mean_fake_probability`.
+- **Coordinated Clusters dashboard (`Coordinated clusters`):** Switches cleanly between:
+  - **Live Analysis:** Reads the latest uploaded CSV results from Product analysis, showing interactive scatter plot, selectable cluster table, bipartite reviewer–product graph, and linked review predictions.
+  - **Research Benchmark:** Preserves the static historical v1 export (`detected_rings.json`) with its original filters, risk bands, and caveats.
+- **Historical research & audit (`Method and results`):** Documents the historical v1 self-audit (shortcut checks, perturbation robustness, Ott et al. OOD failure, and real YelpChi/Amazon graph benchmarks) clearly separated from the deployed v2 model.
 
-## How it works
+---
 
-**Data.** Real Amazon Electronics reviews (McAuley Lab 2023) with planted review rings in three
-tiers: template spam, combinatorial templates, and paraphrased text.
+## System Architecture & Data Flow
 
-**Text layer.** DistilBERT fine-tuned on that data, split by unique review text so no review appears
-in both train and test. SHAP shows which words moved each score.
-
-**Behaviour layer.** A reviewer-to-reviewer graph. Edge weight combines how close in time two
-accounts reviewed the same product, how similar their text is (MiniLM embeddings), and the Jaccard
-overlap of the products they reviewed. Louvain community detection finds dense groups, which are
-ranked by an unsupervised suspicion score (edge density times mean edge weight).
-
-## What an audit of the original results found
-
-The training run reported near-perfect recall on every tier. Re-examining the data shows why that
-number is not evidence of deception detection:
-
-| Finding | Evidence |
-|---|---|
-| The paraphrased tier is mostly word salad, not fluent text | 59% of these reviews start with the word "group", they average 12 words against 81 for genuine reviews, and many are loops such as "problems problems problems". The Pegasus step was broken. |
-| Surface statistics alone separate the classes | A logistic regression on length, punctuation and casing only reaches 0.96 ROC-AUC; TF-IDF reaches 0.9998. |
-| With nothing to read, it defaults to "fake" | With every word masked, the model still outputs 96 to 97% fake (SHAP's base value), while the fluent hand-written fake in the demo scores 0.0%. |
-| Small, meaning-preserving edits defeat it | Appending one ordinary complaint ("The only downside is that the cable is a little short.") drops recall on planted fakes from 99.9% to 43.6%, and to 17% on template spam. Swapping a few letters for look-alike characters drops it to 67%. |
-| Exported clusters were chosen with ground-truth labels | The notebook kept clusters with more than 50% planted reviewers. Clusters are now ranked without labels. |
-| The overlap signal pulled genuine customers into rings | Dividing shared products by the smaller account's count gives a one-product fake account a perfect score against every real buyer of the targeted product. Switched to Jaccard. |
-
-The old dashboard also hid "low-quality" reviews for readability, and those were exactly the broken
-paraphrases. They are now shown by default.
-
-Full tables are in the app's **Method and results** tab, generated from the JSON files in `results/`.
-
-## Does the text model generalise?
-
-No. On the Ott et al. corpus (1,600 hotel reviews; 800 genuine, 800 fakes written by paid crowd workers),
-the unchanged classifier flags **none** of the reviews. Every review, fake or genuine, scores close to 0%
-fake. Ranking quality is barely above chance (ROC-AUC 0.59) and recall at a 1% false-positive rate is 3%.
-These reviews average about 150 words, and long, detailed text reads as genuine to this model. It learned
-to spot the synthetic generator, not deception.
-
-## Results on real fraud graphs
-
-YelpChi (45,954 reviews, 14.5% filtered by Yelp) and Amazon (8,639 labelled users, 9.5% fraud) from the
-CARE-GNN release. Gradient boosting on each node's own behaviour features, compared with the same model
-given the mean features of its graph neighbours. Stratified 40/60 splits, mean over three seeds
-(standard deviation at most 0.02).
-
-| Dataset | Features | PR-AUC | ROC-AUC | Recall at 1% FPR |
-|---|---|---|---|---|
-| YelpChi | node only | 0.797 | 0.938 | 48.0% |
-| YelpChi | node + neighbours | **0.879** | **0.967** | **62.9%** |
-| Amazon | node only | 0.899 | 0.974 | 80.9% |
-| Amazon | node + neighbours | **0.928** | **0.982** | **83.8%** |
-
-On real labels, knowing who a reviewer is connected to adds signal beyond their own behaviour, most
-clearly on YelpChi, where recall at a 1% false-positive budget rises by 15 points.
-
-## Repository layout
-
-```
-app.py                     Streamlit entry point
-fraudscope/
-  model.py                 DistilBERT loading, batched inference, SHAP
-  graph.py                 reviewer graph, Louvain, suspicion ranking, FRAUDAR and 48h baselines
-  synthetic.py             ring planting, including evasion and camouflage attackers
-  attacks.py               meaning-preserving text perturbations for robustness tests
-  metrics.py               ROC-AUC, PR-AUC, recall at fixed FPR, calibration (numpy only)
-  datasets.py              loaders for the ring data, Ott et al., Salminen et al., generic CSV
-  audit.py                 per-tier length, duplication and degenerate-text statistics
-  ui/                      the three app tabs and their styles
-scripts/
-  evaluate_text.py         classifier metrics, per-tier results and attack robustness
-  baselines.py             surface-only and TF-IDF baselines with text-grouped CV
-  build_graph.py           graph pipeline, baselines, ablations, unsupervised export
-  benchmark_graph.py       YelpChi / Amazon fraud graphs: features vs graph-aggregated boosting
-  generate_fakes.py        fluent fakes from instruction-tuned LLMs with a quality gate
-results/                   JSON outputs read by the app
-tests/                     pytest suite (torch-free; runs in CI)
+```text
+Authorized CSV Upload (<= 5 MB, <= 2,000 rows)
+  │
+  ▼
+fraudscope/ui/product_tab.py::prepare_uploaded_csv()  [cached by raw bytes]
+  └─► fraudscope/pipeline.py::prepare_application_frame()
+        ├─ normalize_column_names()  (case/space/hyphen-insensitive alias rename)
+        ├─ strip/drop empty text, normalize user_id & asin, parse UTC timestamps
+        └─ enforce MAX_CSV_ROWS
+  │
+  ▼
+fraudscope/pipeline.py::analyze_application_csv()
+  ├─ Layer 1: classify_reviews()
+  │    ├─ deduplicates identical texts in first-seen order
+  │    ├─ runs calibrated DistilBERT v2 (shared @st.cache_resource runtime)
+  │    └─ maps p_fake back to every original row -> predicted_label
+  │
+  ├─ Layer 2: detect_reviewer_groups()
+  │    ├─ checks MAX_GRAPH_USERS before optional MiniLM embeddings
+  │    ├─ optional: build_application_user_embeddings() [lru_cache(maxsize=1), deduped]
+  │    ├─ build_reviewer_graph() [enforces MAX_GRAPH_USERS / PAIRS / EDGES]
+  │    ├─ detect_communities() (NetworkX Louvain)
+  │    └─ score_clusters() (unsupervised suspicion + optional nlp_weight)
+  │
+  ▼
+st.session_state["product_analysis_result"]  (9 safe columns, no ground-truth fields)
+  ├─ Product analysis tab (metrics, searchable table, expanders, CSV downloads)
+  └─ Coordinated clusters tab (Live Analysis mode)
 ```
 
-## Reproducing
+### How the Three Signals Differ
 
-```bash
+| Signal | Scope | What It Measures | Affects Individual `p_fake`? |
+| :--- | :--- | :--- | :--- |
+| **DistilBERT v2 NLP score** | Single review | Text-level fake probability using calibrated `distilbert-base-uncased` (no cross-review context). | **Yes** (produces `p_fake` & `predicted_label`) |
+| **Behavioral graph suspicion** | Group of accounts | Coordination via timing proximity (`0.4`), Jaccard product overlap (`0.3`), and optional text similarity (`0.3`). | **No** (independent layer) |
+| **Optional MiniLM embeddings** | Graph edges | Cosine similarity between reviewers' mean `all-MiniLM-L6-v2` embeddings on shared products. | **No** (graph edges only) |
+
+Because NLP and graph layers are independent, a review predicted as **genuine** by DistilBERT can still belong to a **suspicious** reviewer group if the accounts exhibit unusual temporal or product-overlap coordination.
+
+---
+
+## Technology Stack
+
+- **UI:** `streamlit==1.49.0`, Altair (via Streamlit), `matplotlib==3.10.6` (transitive for `pandas.Styler`)
+- **NLP / Embeddings / XAI:** `torch==2.8.0+cpu`, `transformers==4.55.0`, `sentence-transformers==5.1.0`, `shap==0.48.0`
+- **Data & Graph:** `pandas==2.3.1`, `numpy==2.3.2`, `networkx==3.5` (built-in Louvain)
+- **Evaluation / Testing / Linting (`requirements-dev.txt`):** `scikit-learn==1.9.0`, `scipy>=1.13`, `pytest==8.3.3`, `ruff==0.6.9`
+- **Target Python:** `3.11` (`runtime.txt`, `.github/workflows/ci.yml`)
+
+---
+
+## Verified v2 Model Information
+
+From `fraudscope/config.py` and `models/distilbert_v2/training_summary.json`:
+
+- **Hugging Face model ID:** [`yaswanthmiriyala/review-authenticity-engine-v2`](https://huggingface.co/yaswanthmiriyala/review-authenticity-engine-v2)
+- **Pinned revision (`HF_MODEL_REVISION`):** `1614ca4cae7b5d1ccda94fba96237b4bed1f4ed7`
+- **Base model:** `distilbert-base-uncased`
+- **Max sequence length (`MAX_LENGTH`):** `256` tokens
+- **Epochs:** `3`
+- **Calibration:** Validation temperature scaling (`temperature = 1.6255`)
+- **Training datasets:** Length-matched Salminen et al. and Ott et al. splits (`train_raw = 2,040`, `train_augmented = 2,346`, `val = 680`, `test_salminen = 373`, `test_ott = 307`)
+- **Local override:** Set `MODEL_PATH` to a local model directory (e.g. `models/distilbert_v2`). Note that `models/distilbert_v2/model.safetensors` is tracked via Git LFS.
+
+### Verified v2 Held-Out Metrics (`models/distilbert_v2/training_summary.json`)
+
+| Split | `n` | ROC-AUC | PR-AUC | F1 | Precision | Recall | ECE |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation (`val`) | 680 | 0.9579 | 0.9582 | 0.8792 | 0.8161 | 0.9529 | 0.0742 |
+| Salminen et al. test | 373 | 0.9782 | 0.9792 | 0.9372 | 0.9040 | 0.9728 | 0.0691 |
+| Ott et al. test | 307 | 0.9244 | 0.9188 | 0.8439 | 0.7684 | 0.9359 | 0.0988 |
+
+---
+
+## Installation & Running Locally
+
+### Windows (PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
-
-# Text classifier on the shipped ring reviews (set MODEL_PATH to use a local copy of the model)
-python scripts/evaluate_text.py --dataset rings
-python scripts/baselines.py --dataset rings
-
-# Out-of-distribution text tests (download the datasets first)
-python scripts/evaluate_text.py --dataset ott --path data/op_spam_v1.4
-python scripts/evaluate_text.py --dataset salminen --path "data/fake reviews dataset.csv"
-
-# Graph pipeline on the full labelled data, with signal ablations
-python scripts/build_graph.py --input data/fraudscope_full_labeled_v2.parquet --ablate
-python scripts/build_graph.py --demo     # smoke test on toy data
-
-# Real fraud graphs (CARE-GNN release of YelpChi and Amazon)
-python scripts/benchmark_graph.py --mat data/YelpChi.mat --name yelpchi
-
-pytest -q
 streamlit run app.py
 ```
 
-## Next experiments
+### Linux / macOS (Python 3.11)
 
-1. Regenerate the paraphrased tier with several instruction-tuned LLMs (`scripts/generate_fakes.py`),
-   hold one generator out, and retrain.
-2. Retrain the classifier with length-matched genuine and fake reviews plus human-written fakes, then re-run
-   the Ott test, and add the GPT-2 fakes of Salminen et al. (download currently unavailable).
-3. Plant evasive rings (copied genuine text) and camouflaged rings, and measure what the graph
-   recovers when the text model is blind.
-4. Run the graph methods on YelpChi and Amazon, where labels come from real platform filtering.
-5. Combine the text score and graph features into one model and report text-only, graph-only and
-   combined results side by side.
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-## Related work
+`requirements.txt` uses `--extra-index-url https://download.pytorch.org/whl/cpu` and `torch==2.8.0+cpu` so Linux x86_64 installs avoid multi-GB CUDA wheels.
 
-- Mukherjee, Liu and Glance, *Spotting Fake Reviewer Groups in Consumer Reviews*, WWW 2012.
-- Hooi et al., *FRAUDAR: Bounding Graph Fraud in the Face of Camouflage*, KDD 2016.
-- Ott et al., *Finding Deceptive Opinion Spam by Any Stretch of the Imagination*, ACL 2011.
-- He, Hollenbeck, Overgoor, Proserpio and Tosyali, *Detecting fake-review buyers using network structure*, PNAS 2022.
-- Tang et al., *GADBench: Revisiting and Benchmarking Supervised Graph Anomaly Detection*, NeurIPS 2023.
-- Dugan et al., *RAID: A Shared Benchmark for Robust Evaluation of Machine-Generated Text Detectors*, ACL 2024.
-- Liu et al., *Detecting LLM-Generated Spam Reviews by Integrating Language Model Embeddings and Graph Neural Network*, 2025.
+### Optional Environment Variables
 
-## Limitations
+- `MODEL_PATH`: Local model directory or alternate Hugging Face model ID (defaults to `yaswanthmiriyala/review-authenticity-engine-v2`).
+- `HF_MODEL_REVISION`: Override pinned Hugging Face commit revision (defaults to `1614ca4cae7b5d1ccda94fba96237b4bed1f4ed7`).
 
-- Fakes are synthetic and injected into real data; real rings may behave differently.
-- In-distribution scores overstate real-world performance because surface statistics separate the classes.
-- Graph edge weights were set by hand.
-- The cluster view is a static export from one run.
+To run offline with a local copy of the model:
 
-Model card: [MODEL_CARD.md](MODEL_CARD.md). Audit & status: [EXISTING_PROJECT_AUDIT.md](EXISTING_PROJECT_AUDIT.md), [AUDIT.md](AUDIT.md), [STATUS.md](STATUS.md). Licence: MIT.
+```powershell
+$env:MODEL_PATH="models/distilbert_v2"
+$env:HF_HUB_OFFLINE="1"
+$env:TRANSFORMERS_OFFLINE="1"
+.\.venv\Scripts\streamlit.exe run app.py
+```
+
+---
+
+## Using the Four Tabs
+
+1. **Score a review:** Paste a review or pick an example, click **Score review**, view the calibrated probability and three-band verdict, inspect optional SHAP token attributions, and run the 6-edit stress test.
+2. **Product analysis:** Upload an authorized CSV, preview normalized rows, choose all products or a single product, adjust threshold / NLP contribution / optional MiniLM embeddings, click **Run product analysis**, filter results, and download CSVs. A warning banner appears if you change settings after a run without re-running.
+3. **Coordinated clusters:** Use the **Data source** selector to inspect **Live Analysis** (from the latest Product analysis run) or **Research Benchmark** (static `detected_rings.json` historical v1 synthetic export).
+4. **Method and results:** Review the **historical v1** audit findings (shortcut checks, perturbation drops, Ott et al. OOD failure) and real fraud-graph benchmarks (`YelpChi`, `Amazon`). Those historical v1 charts were **not** generated by v2.
+
+---
+
+## CSV Schema
+
+Column names are matched case-insensitively with spaces and hyphens treated as underscores (`Review-Text` → `review_text` → `text`). Extra non-alias columns (such as `review_id`) are accepted during upload and excluded from `individual_predictions`. If a CSV contains two different columns mapping to the same canonical field, validation rejects it.
+
+| Field | Required? | Supported Aliases |
+| :--- | :--- | :--- |
+| Review text (`text`) | **Yes** | `text`, `review`, `review_text`, `content` |
+| Reviewer ID (`user_id`) | Optional (needed for graph) | `user_id`, `reviewer_id`, `customer_id` |
+| Product ID (`asin`) | Optional (needed for graph & product filter) | `asin`, `product_id`, `product` |
+| Timestamp (`timestamp`) | Optional (needed for graph) | `timestamp`, `review_date`, `date` |
+| Rating (`rating`) | Optional | `rating`, `stars`, `score` |
+
+---
+
+## Upload & Graph-Processing Limits
+
+Configured in `fraudscope/config.py`, `.streamlit/config.toml`, and `fraudscope/ui/product_tab.py`:
+
+| Limit | Value | Purpose |
+| :--- | :--- | :--- |
+| `server.maxUploadSize` / `MAX_UPLOAD_BYTES` | `5 MB` | Rejects oversized uploads before parsing |
+| `MAX_CSV_ROWS` | `2,000` | Caps CPU inference time and session memory |
+| `MAX_GRAPH_USERS` | `2,000` | Checked before optional embeddings and pair generation |
+| `MAX_GRAPH_CANDIDATE_PAIRS` | `50,000` | Enforced incrementally during pair generation |
+| `MAX_GRAPH_EDGES` | `25,000` | Enforced before adding edges to `nx.Graph` |
+| `MAX_GROUP_EXPANDERS` | `50` | Limits rendered detail expanders (full list stays in table & CSV) |
+| `max_product_reviewers` (default) | `60` | Skips high-degree products that connect everyone |
+| `edge_threshold` / cluster size | `0.15` / `4–30` | Graph edge filter and Louvain cluster size bounds |
+
+---
+
+## Historical v1 Benchmarks (`results/`)
+
+The JSON files under `results/` (`baselines_rings.json`, `text_eval_rings.json`, `text_eval_ott.json`, `graph_benchmark_amazon.json`, `graph_benchmark_yelpchi.json`) and `detected_rings.json` preserve the **historical v1** research audit and CARE-GNN graph benchmarks. They are shown in **Method and results** and **Research Benchmark** mode for transparency.
+
+- Real fraud-graph benchmark (CARE-GNN, 40/60 stratified splits, 3 seeds):
+  - **YelpChi** (45,954 reviews): PR-AUC `0.797` (node only) → `0.879` (node + neighbours); Recall@1% FPR `48.0%` → `62.9%`.
+  - **Amazon** (8,639 users): PR-AUC `0.899` (node only) → `0.928` (node + neighbours); Recall@1% FPR `80.9%` → `83.8%`.
+
+---
+
+## Deployment Notes
+
+- **Entry point:** `streamlit run app.py`
+- **Dependencies:** `requirements.txt` (includes `--extra-index-url https://download.pytorch.org/whl/cpu` and `torch==2.8.0+cpu`; wheel size `175.53 MB` on Linux x86_64 Python 3.11)
+- **Python version:** `runtime.txt` specifies `python-3.11`
+- **Recommended resources:** **1–2 vCPU, 2 GB RAM** (DistilBERT v2 measured `~610–625 MB` warm RSS locally; optional `all-MiniLM-L6-v2` adds an estimated `~150–250 MB` RAM when enabled). On ~1 GB RAM tiers such as Streamlit Community Cloud, keep `use_embeddings` off by default.
+- **CI:** `.github/workflows/ci.yml` runs `ruff check .` and `pytest -q` on Python 3.11 with `streamlit==1.49.0`, `torch==2.8.0+cpu`, and `sentence-transformers==5.1.0`.
+
+---
+
+## Verification
+
+```powershell
+.\.venv\Scripts\ruff.exe check .
+.\.venv\Scripts\pytest.exe -q
+```
+
+---
+
+## Limitations & Future Work
+
+- Suspicious reviewer groups reflect statistical coordination, not verified fraud.
+- Uploaded review text lives in active Streamlit session memory until replaced or cleared.
+- Live cluster graphs show bipartite reviewer–product links from `individual_predictions`; weighted reviewer–reviewer edges (`timing`, `text`, `overlap`) are not stored in session state.
+- `st.altair_chart` still uses `use_container_width=True` because `streamlit==1.49.0` does not support `width` on `st.altair_chart`.
+- Local `models/distilbert_v2/model.safetensors` requires Git LFS if falling back offline on a fresh clone.
+- CSV decoding supports UTF-8 and UTF-8 with BOM (`utf-8-sig`), with strict Windows-1252 (`cp1252`) fallback when UTF-8 decoding fails; if decoding still fails, the app displays a clear error asking the user to resave the CSV as UTF-8.
+
+See also: [STATUS.md](STATUS.md), [MODEL_CARD.md](MODEL_CARD.md), [AUDIT.md](AUDIT.md), [EXISTING_PROJECT_AUDIT.md](EXISTING_PROJECT_AUDIT.md). Licence: MIT.
